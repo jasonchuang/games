@@ -7,7 +7,7 @@ import {
   mat4FromBasis,
   projectToScreen
 } from './engine3d.js';
-import { buildFengguizuiWorldMesh, buildDynamicActorMeshes } from './world3d.js';
+import { buildFengguizuiWorldMesh, buildDynamicActorMeshes, buildBackdropMesh } from './world3d.js';
 import { sampleTrack } from './gameplay.js';
 
 // Both shaders explicitly declare identical precision mediump float & avoid mat3(mat4) for 100% iOS/Android WebGL 1.0 compatibility!
@@ -110,6 +110,7 @@ export class FengguizuiRenderer {
       };
 
       this.worldMesh = buildFengguizuiWorldMesh(gl, track);
+      this.backdropMesh = buildBackdropMesh(gl, track);
       this.actors = buildDynamicActorMeshes(gl);
     } catch (err) {
       // Seamless 3D-Perspective Canvas2D Fallback if WebGL fails in sandboxed mobile webview!
@@ -247,7 +248,7 @@ export class FengguizuiRenderer {
     }
 
     const fov = (p.turboTimer > 0 ? 68 : 60) * (Math.PI / 180);
-    mat4Perspective(this.matProj, fov, this.cssW / this.cssH, 0.25, 280.0);
+    mat4Perspective(this.matProj, fov, this.cssW / this.cssH, 0.4, 1600.0);
     mat4LookAt(this.matView, this.camEye, this.camTarget, [0, 1, 0]);
     mat4Multiply(this.matVP, this.matProj, this.matView);
   }
@@ -284,6 +285,10 @@ export class FengguizuiRenderer {
     gl.uniform3f(loc.uFogColor, fogR, fogG, fogB);
     gl.uniform1f(loc.uFogDensity, 0.0068 + mist * 0.0055);
 
+    // Hazy distant 陽明山 ranges & north-coast sea drawn with lighter fog
+    gl.uniform1f(loc.uFogDensity, 0.0011 + mist * 0.0009);
+    this.bindAndDraw(this.backdropMesh, this.matIdentity);
+    gl.uniform1f(loc.uFogDensity, 0.0068 + mist * 0.0055);
     this.bindAndDraw(this.worldMesh, this.matIdentity);
 
     if (state.cameraMode !== 'fpv') {

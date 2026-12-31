@@ -35,18 +35,58 @@ export function buildFengguizuiWorldMesh(gl, track) {
     mb.addQuad(pt(n0, -0.16, 0.018), pt(n0, -0.05, 0.018), pt(n1, -0.05, 0.018), pt(n1, -0.16, 0.018), cDoubleYellow);
     mb.addQuad(pt(n0, 0.05, 0.018), pt(n0, 0.16, 0.018), pt(n1, 0.16, 0.018), pt(n1, 0.05, 0.018), cDoubleYellow);
 
+    const t = n0.t;
+    const isStream = t < 0.36;          // 外雙溪溪谷段
+    const isRidge = t > 0.8;            // 風櫃嘴稜線芒草原
+    const rnd = hash01(i);
+
     // Left side: Mountain slope + concrete retaining wall (山壁擋土牆)
-    const hasWall = (i % 18 < 13);
+    const hasWall = !isRidge && (i % 18 < 13);
+    const slopeCol = isRidge ? [0.46, 0.56, 0.28] : cSlopeHigh;
+    // Far upper slope so no sky holes appear behind trees
+    mb.addQuad(pt(n0, -hw - 14.0, hasWall ? 14.5 : 13.0), pt(n1, -hw - 14.0, hasWall ? 14.5 : 13.0),
+      pt(n1, -hw - 46.0, isRidge ? 22.0 : 38.0), pt(n0, -hw - 46.0, isRidge ? 22.0 : 38.0), isRidge ? [0.52, 0.58, 0.32] : [0.13, 0.31, 0.17]);
+    if (isRidge && !hasWall) {
+      mb.addQuad(pt(n0, -hw, 0), pt(n1, -hw, 0), pt(n1, -hw - 14.0, 13.0), pt(n0, -hw - 14.0, 13.0), slopeCol);
+      // 芒草 silver-grass tufts on the summit ridge
+      for (let k = 0; k < 3; k++) {
+        const g = pt(n0, -hw - 1.5 - k * 3.2 - rnd * 2, 1.2 + k * 2.8);
+        addSilverGrass(mb, g[0], g[1], g[2], 0.8 + hash01(i * 3 + k) * 0.7);
+      }
+      const g2 = pt(n0, hw + 1.6 + rnd * 3, -0.6 - rnd * 1.5);
+      addSilverGrass(mb, g2[0], g2[1], g2[2], 0.9 + rnd * 0.6);
+    }
+    if (isRidge) {
+      // skip forest generation below; use grassland instead
+    }
     if (hasWall) {
       mb.addQuad(pt(n0, -hw - 0.2, 0), pt(n1, -hw - 0.2, 0), pt(n1, -hw - 0.7, 3.2), pt(n0, -hw - 0.7, 3.2), (i % 2 === 0) ? cWall : cWallDark);
       mb.addQuad(pt(n0, -hw - 0.7, 3.2), pt(n1, -hw - 0.7, 3.2), pt(n1, -hw - 14.0, 14.5), pt(n0, -hw - 14.0, 14.5), cSlopeHigh);
-    } else {
+      // Moss streaks on the concrete wall
+      if (i % 5 === 0) mb.addQuad(pt(n0, -hw - 0.25, 0.4), pt(n1, -hw - 0.25, 0.4), pt(n1, -hw - 0.62, 2.9), pt(n0, -hw - 0.62, 2.9), [0.30, 0.40, 0.26]);
+    } else if (!isRidge) {
       mb.addQuad(pt(n0, -hw, 0), pt(n1, -hw, 0), pt(n1, -hw - 15.0, 13.0), pt(n0, -hw - 15.0, 13.0), cSlopeMid);
     }
 
     // Right side: Valley drop-off + W-beam Guardrail (山谷護欄)
     mb.addQuad(pt(n0, hw, 0), pt(n0, hw + 1.2, -0.3), pt(n1, hw + 1.2, -0.3), pt(n1, hw, 0), [0.32, 0.34, 0.32]);
-    mb.addQuad(pt(n0, hw + 1.2, -0.3), pt(n0, hw + 22.0, -16.0), pt(n1, hw + 22.0, -16.0), pt(n1, hw + 1.2, -0.3), cValley);
+    mb.addQuad(pt(n0, hw + 1.2, -0.3), pt(n0, hw + 22.0, -16.0), pt(n1, hw + 22.0, -16.0), pt(n1, hw + 1.2, -0.3), isRidge ? [0.40, 0.50, 0.26] : cValley);
+    if (isStream) {
+      // 外雙溪: rocky stream bed, water ribbon and far forested bank
+      mb.addQuad(pt(n0, hw + 22.0, -16.0), pt(n0, hw + 31.0, -16.2), pt(n1, hw + 31.0, -16.2), pt(n1, hw + 22.0, -16.0), [0.48, 0.47, 0.42]);
+      mb.addQuad(pt(n0, hw + 24.0, -15.85), pt(n0, hw + 29.0, -15.85), pt(n1, hw + 29.0, -15.85), pt(n1, hw + 24.0, -15.85), (i % 2) ? [0.30, 0.58, 0.66] : [0.36, 0.64, 0.72]);
+      mb.addQuad(pt(n0, hw + 31.0, -16.2), pt(n0, hw + 52.0, 8.0), pt(n1, hw + 52.0, 8.0), pt(n1, hw + 31.0, -16.2), [0.14, 0.34, 0.18]);
+      if (i % 3 === 0) {
+        const r1 = pt(n0, hw + 23.5 + rnd * 6, -15.7);
+        mb.addBox(r1[0], r1[1], r1[2], 1.0 + rnd, 0.7 + rnd * 0.5, 0.9 + rnd * 0.8, [0.62, 0.61, 0.56], rnd * 3);
+      }
+      if (i % 4 === 1) {
+        const fb = pt(n0, hw + 36 + rnd * 10, -10 + rnd * 8);
+        addBroadleaf(mb, fb[0], fb[1], fb[2], 1.4 + rnd * 0.8);
+      }
+    } else {
+      mb.addQuad(pt(n0, hw + 22.0, -16.0), pt(n0, hw + 50.0, -40.0), pt(n1, hw + 50.0, -40.0), pt(n1, hw + 22.0, -16.0), isRidge ? [0.36, 0.46, 0.24] : [0.10, 0.25, 0.14]);
+    }
 
     // Guardrail beam
     mb.addQuad(pt(n0, hw + 0.15, 0.45), pt(n1, hw + 0.15, 0.45), pt(n1, hw + 0.15, 0.78), pt(n0, hw + 0.15, 0.78), cGuard);
@@ -76,15 +116,65 @@ export function buildFengguizuiWorldMesh(gl, track) {
       mb.addBox(sp[0], sp[1] + 2.4, sp[2], 0.55, 0.55, 0.08, [0.95, 0.80, 0.10], n0.heading);
     }
 
-    // Lush Yangmingshan Trees & Bamboo Groves
-    if (i % 3 === 0) {
-      const treeL = pt(n0, -hw - 2.6 - (i % 5) * 1.4, hasWall ? 3.5 + (i % 4) * 1.1 : 1.5 + (i % 4));
-      addTree(mb, treeL[0], treeL[1], treeL[2], 0.85 + (i % 4) * 0.28, i % 2 === 0);
+    // 路邊土地公廟 (roadside earth-god shrines)
+    if (i === 48 || i === 214) {
+      const sh = pt(n0, -hw - 1.6, 0);
+      mb.addBox(sh[0], sh[1] + 0.25, sh[2], 1.9, 0.5, 1.6, [0.62, 0.62, 0.60], n0.heading);
+      mb.addBox(sh[0], sh[1] + 1.1, sh[2], 1.4, 1.2, 1.2, [0.80, 0.16, 0.12], n0.heading);
+      mb.addBox(sh[0], sh[1] + 1.0, sh[2], 0.6, 0.7, 1.25, [0.18, 0.10, 0.08], n0.heading);
+      mb.addCone(sh[0], sh[1] + 1.7, sh[2], 1.25, 0.7, 4, [0.92, 0.48, 0.12]);
+      mb.addBox(sh[0] + n0.fx * 0.2, sh[1] + 0.9, sh[2] + n0.fz * 0.2, 0.25, 0.25, 0.25, [0.98, 0.80, 0.20], n0.heading);
     }
-    if (i % 4 === 0) {
-      const treeR = pt(n0, hw + 2.4 + (i % 4) * 1.3, -1.6 - (i % 3) * 0.9);
-      addTree(mb, treeR[0], treeR[1], treeR[2], 0.9 + (i % 3) * 0.25, i % 3 === 0);
+
+    // Yangmingshan forest: 筆筒樹 tree ferns, 樟樹/相思樹 broadleaf and 竹林 bamboo clumps
+    if (!isRidge) {
+      if (i % 3 === 0) {
+        const treeL = pt(n0, -hw - 2.6 - (i % 5) * 1.4, hasWall ? 3.5 + (i % 4) * 1.1 : 1.5 + (i % 4));
+        const kind = Math.floor(rnd * 3);
+        const sc = 0.85 + (i % 4) * 0.28;
+        if (kind === 0) addTreeFern(mb, treeL[0], treeL[1], treeL[2], sc);
+        else if (kind === 1) addBambooClump(mb, treeL[0], treeL[1], treeL[2], sc);
+        else addBroadleaf(mb, treeL[0], treeL[1], treeL[2], sc);
+      }
+      if (i % 6 === 2) {
+        const treeL2 = pt(n0, -hw - 18 - rnd * 20, 16 + rnd * 14);
+        addBroadleaf(mb, treeL2[0], treeL2[1], treeL2[2], 1.6 + rnd);
+      }
+      if (i % 4 === 0) {
+        const treeR = pt(n0, hw + 2.4 + (i % 4) * 1.3, -1.6 - (i % 3) * 0.9);
+        if (rnd > 0.5) addTreeFern(mb, treeR[0], treeR[1], treeR[2], 0.9 + (i % 3) * 0.25);
+        else addTree(mb, treeR[0], treeR[1], treeR[2], 0.9 + (i % 3) * 0.25, i % 3 === 0);
+      }
+    } else if (i % 9 === 0) {
+      // sparse wind-bent shrubs on the ridge
+      const sb = pt(n0, -hw - 6 - rnd * 8, 5 + rnd * 6);
+      addBroadleaf(mb, sb[0], sb[1], sb[2], 0.7 + rnd * 0.4);
     }
+  }
+
+  // 擎天崗-style water buffalo grazing on the summit grassland
+  for (let k = 0; k < 4; k++) {
+    const bn = nodes[nodes.length - 40 + k * 9];
+    const lat = (k % 2 === 0) ? -hw - 7 - k * 2 : hw + 6 + k;
+    const by = bn.y + (lat < 0 ? 6.5 + k : -4.5);
+    addBuffalo(mb, bn.x + bn.rx * lat, by, bn.z + bn.rz * lat, bn.heading + k * 1.3);
+  }
+
+  // Summit food stalls / blue tarps (風櫃嘴 涼亭旁攤販) and stone marker
+  {
+    const sn = nodes[nodes.length - 14];
+    for (let k = 0; k < 2; k++) {
+      const lat = -hw - 2.2;
+      const off = k * 3.2;
+      const sx = sn.x + sn.rx * lat + sn.fx * off, sz = sn.z + sn.rz * lat + sn.fz * off;
+      mb.addBox(sx, sn.y + 0.5, sz, 2.4, 1.0, 1.6, [0.85, 0.80, 0.70], sn.heading);
+      mb.addBox(sx, sn.y + 2.1, sz, 2.8, 0.12, 2.2, [0.15, 0.45, 0.85], sn.heading);
+      for (const dx of [-1.2, 1.2]) mb.addBox(sx + sn.rx * dx, sn.y + 1.05, sz + sn.rz * dx, 0.08, 2.1, 0.08, [0.7, 0.7, 0.72], sn.heading);
+    }
+    const mk = nodes[nodes.length - 5];
+    const mx = mk.x + mk.rx * (hw + 1.4), mz = mk.z + mk.rz * (hw + 1.4);
+    mb.addBox(mx, mk.y + 0.9, mz, 1.6, 1.8, 0.5, [0.55, 0.55, 0.52], mk.heading);
+    mb.addBox(mx, mk.y + 1.2, mz, 0.9, 0.9, 0.52, [0.75, 0.18, 0.14], mk.heading);
   }
 
   // Start Landmark: 楓林橋 Red Steel Arch Bridge (0.0K, 175m)
@@ -213,4 +303,114 @@ export function buildDynamicActorMeshes(gl) {
     crateMesh,
     bottleMesh
   };
+}
+
+function hash01(i) {
+  const s = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+// 筆筒樹 (Yangmingshan tree fern): slim dark trunk with drooping fronds
+function addTreeFern(mb, x, y, z, s) {
+  const h = 3.2 * s;
+  mb.addBox(x, y + h * 0.5, z, 0.22 * s, h, 0.22 * s, [0.24, 0.17, 0.12]);
+  const top = [x, y + h + 0.15 * s, z];
+  const N = 7;
+  for (let k = 0; k < N; k++) {
+    const a = (k / N) * Math.PI * 2 + s;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const L = 2.0 * s;
+    const mid = [x + ca * L * 0.55, y + h + 0.35 * s, z + sa * L * 0.55];
+    const tip = [x + ca * L, y + h - 0.7 * s, z + sa * L];
+    const w = 0.42 * s;
+    const px = -sa * w, pz = ca * w;
+    const col = (k % 2) ? [0.22, 0.52, 0.20] : [0.28, 0.60, 0.24];
+    mb.addTri(top, [mid[0] + px, mid[1], mid[2] + pz], [mid[0] - px, mid[1], mid[2] - pz], col);
+    mb.addTri([mid[0] + px, mid[1], mid[2] + pz], tip, [mid[0] - px, mid[1], mid[2] - pz], col);
+  }
+}
+
+// 樟樹 / 相思樹: rounded broadleaf canopy
+function addBroadleaf(mb, x, y, z, s) {
+  mb.addBox(x, y + 1.0 * s, z, 0.4 * s, 2.0 * s, 0.4 * s, [0.36, 0.25, 0.16]);
+  mb.addCylinder(x, y + 1.7 * s, z, 2.0 * s, 1.3 * s, 1.0 * s, 8, [0.16, 0.40, 0.18]);
+  mb.addCylinder(x, y + 2.7 * s, z, 1.2 * s, 2.0 * s, 0.9 * s, 8, [0.20, 0.47, 0.21]);
+  mb.addCone(x, y + 3.6 * s, z, 1.2 * s, 0.7 * s, 8, [0.24, 0.52, 0.24]);
+}
+
+// 竹林: clump of tall swaying bamboo stalks
+function addBambooClump(mb, x, y, z, s) {
+  for (let k = 0; k < 5; k++) {
+    const a = k * 1.256;
+    const r = 0.45 * s;
+    const bx = x + Math.cos(a) * r, bz = z + Math.sin(a) * r;
+    const h = (4.2 + (k % 3) * 0.9) * s;
+    mb.addBox(bx, y + h * 0.5, bz, 0.13 * s, h, 0.13 * s, [0.46, 0.62, 0.26]);
+    mb.addCone(bx + Math.cos(a) * 0.4 * s, y + h * 0.72, bz + Math.sin(a) * 0.4 * s, 0.9 * s, h * 0.42, 5, [0.30, 0.56, 0.22]);
+  }
+}
+
+// 芒草: pale silver-grass tufts typical of the Fengguizui ridge
+function addSilverGrass(mb, x, y, z, s) {
+  mb.addCone(x, y, z, 0.7 * s, 1.0 * s, 5, [0.50, 0.58, 0.30]);
+  for (let k = 0; k < 4; k++) {
+    const a = k * 1.6 + s;
+    mb.addCone(x + Math.cos(a) * 0.35 * s, y + 0.8 * s, z + Math.sin(a) * 0.35 * s, 0.16 * s, 0.9 * s, 4, [0.90, 0.86, 0.74]);
+  }
+}
+
+// 水牛: grazing water buffalo like on nearby 擎天崗
+function addBuffalo(mb, x, y, z, yaw) {
+  const c = Math.cos(yaw), sn = Math.sin(yaw);
+  const at = (f, u) => [x + sn * f, y + u, z - c * f];
+  const dark = [0.20, 0.19, 0.20];
+  mb.addBox(x, y + 1.0, z, 1.0, 0.9, 2.0, dark, yaw);
+  const hd = at(1.15, 0.85);
+  mb.addBox(hd[0], hd[1], hd[2], 0.6, 0.55, 0.7, dark, yaw);
+  for (const side of [-1, 1]) {
+    const hx = hd[0] + c * side * 0.45, hz = hd[2] + sn * side * 0.45;
+    mb.addBox(hx, hd[1] + 0.3, hz, 0.55, 0.12, 0.14, [0.75, 0.70, 0.60], yaw);
+    for (const f of [-0.7, 0.7]) {
+      const lg = at(f, 0.3);
+      mb.addBox(lg[0] + c * side * 0.35, lg[1], lg[2] + sn * side * 0.35, 0.2, 0.6, 0.2, dark, yaw);
+    }
+  }
+}
+
+// Distant backdrop: 七星山/大屯山 ring of hazy mountains, basin floor and the 北海岸 sea
+export function buildBackdropMesh(gl, track) {
+  const mb = new MeshBuilder();
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const n of track.nodes) {
+    minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x);
+    minZ = Math.min(minZ, n.z); maxZ = Math.max(maxZ, n.z);
+  }
+  const cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
+  const R = Math.max(maxX - minX, maxZ - minZ) / 2 + 260;
+  const baseY = -45;
+  // Basin floor
+  const F = R * 1.6;
+  mb.addQuad([cx - F, baseY, cz - F], [cx + F, baseY, cz - F], [cx + F, baseY, cz + F], [cx - F, baseY, cz + F], [0.12, 0.28, 0.16]);
+  // Sea toward the north coast (金山・萬里), seen from the summit
+  const seaDir = Math.atan2(track.nodes[track.nodes.length - 1].z - cz, track.nodes[track.nodes.length - 1].x - cx);
+  const sx = cx + Math.cos(seaDir) * R * 1.25, sz = cz + Math.sin(seaDir) * R * 1.25;
+  const S = R * 0.9;
+  mb.addQuad([sx - S, baseY + 3, sz - S], [sx + S, baseY + 3, sz - S], [sx + S, baseY + 3, sz + S], [sx - S, baseY + 3, sz + S], [0.28, 0.50, 0.70]);
+  // Mountain ring
+  const M = 22;
+  for (let k = 0; k < M; k++) {
+    const a = (k / M) * Math.PI * 2 + hash01(k) * 0.2;
+    let da = Math.abs(((a - seaDir + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+    const nearSea = da < 0.6;
+    const dist = R + hash01(k + 50) * 160 + (nearSea ? 120 : 0);
+    const mx = cx + Math.cos(a) * dist, mz = cz + Math.sin(a) * dist;
+    let h = nearSea ? 50 + hash01(k + 9) * 40 : 150 + hash01(k + 7) * 160;
+    let r = 140 + hash01(k + 3) * 120;
+    if (k === 5) { h = 420; r = 260; } // 七星山 — tallest volcanic cone
+    if (k === 9) { h = 340; r = 230; } // 大屯山
+    const shade = 0.85 + hash01(k + 21) * 0.3;
+    mb.addCone(mx, baseY, mz, r, h, 9, [0.20 * shade, 0.36 * shade, 0.30 * shade]);
+    mb.addCone(mx + 40, baseY, mz - 30, r * 0.7, h * 0.65, 8, [0.16 * shade, 0.32 * shade, 0.24 * shade]);
+  }
+  return mb.upload(gl);
 }
