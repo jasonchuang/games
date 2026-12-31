@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>風櫃嘴 → 陽明山 3D 功率訓練台 &amp; GTA 山道大亂鬥</title>
+  <meta name="description" content="結合 Zwift 智慧訓練台爬坡物理、真實左右交替踩踏與 GTA 第三人稱山道格鬥的即時 3D 單車遊戲。" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main id="game-root">
+    <canvas id="gl-canvas"></canvas>
+    <canvas id="overlay-canvas"></canvas>
+
+    <section class="hud-layer" aria-label="遊戲儀表板">
+      <div>
+        <header class="top-bar">
+          <div class="mode-switch" role="tablist" aria-label="遊戲模式切換">
+            <button id="btn-mode-trainer" class="mode-btn" type="button">🏔️ 訓練台</button>
+            <button id="btn-mode-gta" class="mode-btn active-gta" type="button">💥 GTA亂鬥</button>
+          </div>
+          <div class="util-btns">
+            <button id="btn-auto-erg" class="icon-btn" type="button">👟 手動踩</button>
+            <button id="btn-camera" class="icon-btn" type="button">🎥 追尾</button>
+            <button id="btn-ble" class="icon-btn" type="button">📡 訓練台</button>
+            <button id="btn-sound" class="icon-btn" type="button">🔊</button>
+          </div>
+        </header>
+
+        <div class="telemetry-row">
+          <div class="glass-panel race-status">
+            <div class="rank-line">
+              <span id="hud-rank" class="rank-badge">P8 / 8</span>
+              <span id="hud-timer" class="timer-text">00:00.0</span>
+            </div>
+            <div id="hud-dist" class="dist-line">0.00 / 6.1 km · 海拔 175m</div>
+            <div class="elev-bar-wrap" title="風櫃嘴爬升進度">
+              <div id="hud-elev-fill" class="elev-bar-fill"></div>
+            </div>
+
+            <div id="hud-gta-stats" class="gta-stats">
+              <div class="wanted-row">
+                <span id="hud-stars" class="stars">★☆☆☆☆</span>
+                <span id="hud-cash" class="cash-text">NT$0</span>
+              </div>
+              <div class="hp-bar-wrap" title="車手生命值">
+                <div id="hud-hp-fill" class="hp-bar-fill"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="glass-panel trainer-pod">
+            <div>
+              <span id="hud-watts" class="watts-main">0</span>
+              <span class="watts-unit">W</span>
+              <div id="hud-wkg" class="watts-unit">0.0 W/kg</div>
+            </div>
+            <div class="metrics-grid">
+              <div class="metric-item"><span>時速</span><strong id="hud-speed">0.0</strong></div>
+              <div class="metric-item"><span id="hud-grade" class="grade-pill">4.5%</span></div>
+              <div class="metric-item"><span>踏頻</span><strong id="hud-rpm">0</strong></div>
+              <div class="metric-item"><span>心率</span><strong id="hud-hr">122</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="banner-stack">
+          <div id="hud-toast" class="toast-banner">楓林橋 0.0K 出發！直上風櫃嘴涼亭 600m</div>
+          <div id="hud-draft" class="draft-badge hidden">💨 破風減阻 -26%</div>
+          <div id="hud-warn" class="warn-badge hidden"></div>
+        </div>
+      </div>
+
+      <div class="bottom-zone">
+        <div class="mid-action-row">
+          <div class="radar-box">
+            <canvas id="minimap-canvas" width="160" height="160"></canvas>
+            <div class="stamina-strip">
+              <div id="hud-stamina-text">體力 100%</div>
+              <div class="stamina-track">
+                <div id="hud-stamina-fill" class="stamina-fill"></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="combat-pad" class="combat-pad">
+            <button id="btn-kick" class="combat-btn" type="button">🦵 踹車</button>
+            <button id="btn-item" class="combat-btn item-btn" type="button">🍼 水壺彈 (3)</button>
+          </div>
+        </div>
+
+        <div class="control-deck">
+          <div class="steer-group">
+            <button id="btn-steer-left" class="ctrl-btn" type="button" aria-label="向左壓彎">◀</button>
+            <button id="btn-steer-right" class="ctrl-btn" type="button" aria-label="向右壓彎">▶</button>
+          </div>
+
+          <div class="erg-center">
+            <div class="erg-top">
+              <span id="hud-combo-text" style="font-weight:700;color:#fdba74;">👟 左右交替點按衝瓦數</span>
+              <div class="gear-controls">
+                <button id="btn-gear-down" class="gear-btn" type="button" aria-label="退檔">-</button>
+                <span id="hud-gear" class="gear-readout">G5</span>
+                <button id="btn-gear-up" class="gear-btn" type="button" aria-label="進檔">+</button>
+              </div>
+            </div>
+
+            <div id="manual-pedal-box" class="pedal-pair">
+              <button id="btn-pedal-left" class="pedal-btn" type="button">👟 左踩 (Z)</button>
+              <button id="btn-pedal-right" class="pedal-btn" type="button">右踩 (X) 👟</button>
+            </div>
+
+            <div id="erg-slider-box" class="hidden">
+              <div style="font-size:11px;color:#cbd5e1;margin-bottom:2px;" id="hud-erg-label">巡航 255W</div>
+              <input id="erg-slider" type="range" min="110" max="460" step="5" value="255" aria-label="目標功率瓦數" />
+            </div>
+          </div>
+
+          <button id="btn-sprint" class="sprint-btn" type="button">⚡ 抽車</button>
+        </div>
+      </div>
+    </section>
+
+    <div id="start-modal" class="modal-backdrop">
+      <div class="modal-card">
+        <h1 class="modal-title">風櫃嘴 → 陽明山 3D 山道決戰</h1>
+        <p class="modal-sub">
+          從<strong>楓林橋 (0.0K · 175m)</strong> 出發，挑戰連續陡坡髮夾彎與 13% 魔王坡，直達<strong>風櫃嘴圓頂涼亭 (6.1K · 600m)</strong>！支援<strong>真實左右交替踩踏板（含滑行棘輪聲）</strong>與一鍵切換定瓦巡航：
+        </p>
+        <div class="mode-cards">
+          <button id="btn-start-gta" class="start-card-btn gta-choice" type="button">
+            <div class="card-head">💥 GTA 山道大亂鬥（直接開戰）</div>
+            <div class="card-desc">
+              Grand Theft Bike 無差別山道格鬥！交替狂踩刷卡、側踢踹飛對手與逆向「山道猴改管車」、騎過倒地對手直接輾壓、丟水壺飛彈與 1200W 電輔氮氣！
+            </div>
+          </button>
+          <button id="btn-start-trainer" class="start-card-btn" type="button">
+            <div class="card-head">🏔️ 擬真訓練台競速</div>
+            <div class="card-desc">
+              Zwift 風功率/推力比物理、12 速變速齒比、破風尾流減阻 (-26%)、心率體力調配，亦支援 Web Bluetooth 智慧訓練台連線。
+            </div>
+          </button>
+        </div>
+        <div class="tips-foot">
+          📱 <strong>手機觸控</strong>：連點或長按下方「👟 左踩 / 右踩 👟」踩動曲柄，在 3D 路面上左右滑動或按 ◀ ▶ 壓彎，陡坡按 `-` 退輕檔。<br />
+          ⌨️ <strong>電腦鍵盤</strong>：Z / X 左右交替狂踩（或按住 W 巡航踩）、A/D 轉向、Q/E 變速、空白鍵抽車、J 踹車、K 水壺/氮氣。
+        </div>
+      </div>
+    </div>
+
+    <div id="finish-modal" class="modal-backdrop hidden">
+      <div class="modal-card">
+        <h2 id="sum-title" class="modal-title">🏆 風櫃嘴涼亭登頂成功！</h2>
+        <p id="sum-sub" class="modal-sub"></p>
+        <div class="summary-grid">
+          <div class="sum-box">
+            <div class="sum-label">KOM 總排名</div>
+            <div id="sum-rank" class="sum-val">第 1 名</div>
+          </div>
+          <div class="sum-box">
+            <div class="sum-label">完賽時間</div>
+            <div id="sum-time" class="sum-val">02:15.4</div>
+          </div>
+          <div class="sum-box">
+            <div class="sum-label">平均功率 / 推力比</div>
+            <div id="sum-watts" class="sum-val">285W (4.19 W/kg)</div>
+          </div>
+          <div class="sum-box">
+            <div id="sum-extra-label" class="sum-label">戰績</div>
+            <div id="sum-extra-val" class="sum-val">-</div>
+          </div>
+        </div>
+        <div class="mode-cards">
+          <button id="btn-replay-same" class="start-card-btn" type="button">
+            <div class="card-head">🔄 再刷一趟紀錄</div>
+            <div class="card-desc">以目前模式重新從楓林橋起點出發挑戰更快成績。</div>
+          </button>
+          <button id="btn-replay-other" class="start-card-btn gta-choice" type="button">
+            <div class="card-head">🔀 切換另一模式開戰</div>
+            <div class="card-desc">立即體驗另一種風櫃嘴山道玩法！</div>
+          </button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script type="module">
+    import { initFengguizuiApp } from './app.js';
+    initFengguizuiApp();
+  </script>
+</body>
+</html>

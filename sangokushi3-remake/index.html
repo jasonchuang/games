@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>三國志III 復古重製版 — 六大史實劇本戰略遊戲</title>
+  <meta name="description" content="致敬1992年光榮經典《三國志III》復古戰略重製版，完整收錄六大劇本、陸指水指六圍武將、軍師建言、太守委任、埋伏內應、順風火計與一騎討單挑。" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Era & Faction Header -->
+    <header class="koei-frame top-header">
+      <div class="date-cluster">
+        <span id="era-badge" class="era-badge">189年 6月 (夏)</span>
+        <span class="ruler-pill">
+          <span id="ruler-dot" class="color-dot"></span>
+          <span id="ruler-name">君主：曹操</span>
+        </span>
+      </div>
+      <div class="header-actions">
+        <button id="btn-bgm" class="koei-btn" type="button">🎵 樂:關</button>
+        <button id="btn-open-scen" class="koei-btn" type="button">📜 換劇本</button>
+        <button id="btn-end-turn" class="koei-btn primary" type="button">🌙 結束本月</button>
+      </div>
+    </header>
+
+    <!-- Main 2-Column Layout: China Map + City/Command Panel -->
+    <main class="main-grid">
+      <section class="koei-frame map-panel" aria-label="九州戰略地圖">
+        <div class="map-wrap">
+          <canvas id="world-canvas"></canvas>
+        </div>
+        <div class="advisor-box">
+          <img id="advisor-img" class="portrait-img" alt="軍師肖像" />
+          <div>
+            <div id="advisor-speaker" class="advisor-speaker">軍師議事</div>
+            <div id="advisor-text" class="advisor-text">請點選地圖城池下達政令。</div>
+          </div>
+        </div>
+        <div id="log-panel" class="log-panel koei-frame" aria-label="天下史記"></div>
+      </section>
+
+      <section class="side-panel" aria-label="城池情報與政令">
+        <div class="koei-frame city-card">
+          <div class="city-title-row">
+            <div>
+              <span id="city-name" class="city-name">陳留</span>
+              <span id="city-region" class="city-region">【兗州】</span>
+            </div>
+            <div id="city-owner-badge" style="font-size:13px;font-weight:700;"></div>
+          </div>
+          <div id="city-stats-grid" class="stats-grid"></div>
+        </div>
+
+        <div class="koei-frame cmd-panel">
+          <nav id="cmd-tabs" class="cmd-tabs" aria-label="政令分類"></nav>
+          <div id="cmd-body" class="cmd-body"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 1. Six Classic Scenarios & Ruler Picker Modal -->
+  <div id="scenario-modal" class="overlay-modal">
+    <div class="koei-frame modal-box">
+      <h1 style="margin:0;font-size:21px;color:#f7dba0;">《三國志III》復古重製版 — 劇本與君主選擇</h1>
+      <p id="scen-desc" style="margin:6px 0 10px;font-size:13px;color:#d6cbb8;line-height:1.45;"></p>
+      <div id="scen-list" class="scen-list"></div>
+      <div style="font-size:13px;font-weight:800;color:#f3cf7a;margin-top:8px;">請選擇欲扮演之群雄君主：</div>
+      <div id="ruler-grid" class="ruler-grid"></div>
+      <div style="margin-top:14px;display:flex;justify-content:flex-end;">
+        <button id="btn-start-campaign" class="koei-btn primary" style="font-size:15px;padding:9px 20px;" type="button">🚩 舉兵開局 · 逐鹿天下</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. 10x8 Tactical Siege / Naval Grid Battle Modal -->
+  <div id="battle-modal" class="overlay-modal hidden">
+    <div class="koei-frame battle-box">
+      <div class="battle-header">
+        <span id="battle-title" style="color:#f7dba0;font-size:15px;">⚔️ 戰場</span>
+        <span id="battle-meta" style="color:#d6cbb8;font-size:12px;"></span>
+      </div>
+      <div class="battle-canvas-wrap">
+        <canvas id="battle-canvas"></canvas>
+      </div>
+      <div id="battle-unit-info" style="font-size:12px;color:#fef08a;font-weight:700;"></div>
+      <div id="battle-action-btns" class="battle-controls"></div>
+      <div id="battle-log-box" class="log-panel koei-frame" style="max-height:86px;"></div>
+    </div>
+  </div>
+
+  <!-- 3. 1v1 General Duel Modal (一騎討) -->
+  <div id="duel-modal" class="overlay-modal hidden" style="z-index:50;">
+    <div class="koei-frame modal-box" style="max-width:520px;">
+      <h2 style="margin:0 0 6px;font-size:18px;color:#f7dba0;">🐎 陣前一騎討（武將單挑）</h2>
+      <div id="duel-body"></div>
+    </div>
+  </div>
+
+  <!-- 4. Post-Battle Captured Prisoner Modal -->
+  <div id="prisoner-modal" class="overlay-modal hidden" style="z-index:55;">
+    <div class="koei-frame modal-box" style="max-width:500px;">
+      <h2 style="margin:0 0 6px;font-size:18px;color:#f7dba0;">⛓️ 戰後俘虜發落</h2>
+      <div id="prisoner-body"></div>
+    </div>
+  </div>
+
+  <!-- 5. Victory / Defeat Modal -->
+  <div id="gameover-modal" class="overlay-modal hidden" style="z-index:60;">
+    <div class="koei-frame modal-box" style="max-width:460px;text-align:center;">
+      <h2 id="gameover-title" style="margin:0 0 8px;font-size:22px;color:#facc15;"></h2>
+      <p id="gameover-text" style="font-size:14px;line-height:1.55;color:#efe6d5;"></p>
+      <button id="btn-gameover-restart" class="koei-btn primary" type="button">重新選擇劇本再開霸業</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initRTK3App } from './ui.js';
+    initRTK3App();
+  </script>
+</body>
+</html>
