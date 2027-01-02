@@ -1,4 +1,6 @@
 // Cycling Trainer Physics, Web Bluetooth FTMS, GTA Mountain Combat & Web Audio Synth
+import { windAt } from './routes.js';
+
 export function sampleTrack(track, s) {
   const clamped = Math.max(0, Math.min(track.totalLength - 0.01, s));
   const idxFloat = clamped / track.stepLen;
@@ -28,7 +30,8 @@ export function sampleTrack(track, s) {
     grade,
     visualSlope: grade * 1.45,
     turnRate: a.turnRate + (b.turnRate - a.turnRate) * f,
-    elev: a.elev + (b.elev - a.elev) * f
+    elev: a.elev + (b.elev - a.elev) * f,
+    km: a.km + (b.km - a.km) * f
   };
 }
 
@@ -97,7 +100,7 @@ export function createInitialGameState(track, mode = 'trainer') {
     id: `rival_${idx}`,
     type: 'cyclist',
     name: p.name,
-    quote: p.quote,
+    quote: track.route.quotes ? track.route.quotes[idx] : p.quote,
     torsoIdx: p.torsoIdx,
     s: 18 + idx * 28,
     lat: p.lane,
@@ -140,7 +143,7 @@ export function createInitialGameState(track, mode = 'trainer') {
     hitstop: 0,
     shake: 0,
     flashAlpha: 0,
-    toast: { text: '楓林橋 0.0K 出發！直上風櫃嘴涼亭 600m', timer: 4.0, tone: 'info' },
+    toast: { text: track.route.startToast, timer: 4.0, tone: 'info' },
     floatingTexts: [],
     projectiles: [],
     scooters: [],
@@ -148,6 +151,8 @@ export function createInitialGameState(track, mode = 'trainer') {
     scooterSpawnTimer: 3.0,
     passedCameras: {},
     lastLandmarkIdx: 0,
+    wind: null,
+    windLabel: '',
 
     ble: {
       connected: false,
@@ -170,7 +175,7 @@ export function createInitialGameState(track, mode = 'trainer') {
       pedalTapBoost: 0,
       watts: 0,
       weightKg: 68,
-      gear: 5, // 1..12
+      gear: track.route.startGear, // 1..12
       cadence: 0,
       gearWarning: '',
       hr: 122,
@@ -393,12 +398,26 @@ export function stepSimulation(state, track, input, dtRaw, sfx) {
   for (let i = state.lastLandmarkIdx + 1; i < track.landmarks.length; i++) {
     if (pNode.t >= track.landmarks[i].t) {
       state.lastLandmarkIdx = i;
-      showToast(state, `📍 抵達地標：${track.landmarks[i].name}`, 'info', 3.0);
+      showToast(state, `📍 ${track.landmarks[i].name}${track.landmarks[i].note ? `｜${track.landmarks[i].note}` : ''}`, 'info', 3.0);
     }
   }
 
+  // Northeast monsoon (only on routes that define wind)
+  const wind = windAt(track, pNode, state.elapsed);
+  state.wind = wind;
+  if (wind && wind.label !== state.windLabel) {
+    state.windLabel = wind.label;
+    const text = {
+      '東北季風': '🌬️ 東北季風順風！進重檔，開抽！',
+      '大安大甲強側風': '⚠️ 大安大甲強側風！壓住車把，別被吹去外線',
+      '西濱超級順風': '🚀 西濱超級順風！全程最快的一段！',
+      '落山風': '⚠️ 落山風來襲！陣風忽大忽小，抓穩車把'
+    }[wind.label];
+    if (text && state.elapsed > 5) showToast(state, text, 'warn', 3.4);
+  }
+
   // Speed Camera Flash (區間測速國家級追焦)
-  for (const camIdx of [95, 245, 345]) {
+  for (const camIdx of track.route.cameraNodes) {
     const camS = camIdx * track.stepLen;
     if (!state.passedCameras[camIdx] && p.s >= camS) {
       state.passedCameras[camIdx] = true;
@@ -408,7 +427,7 @@ export function stepSimulation(state, track, input, dtRaw, sfx) {
         sfx.cameraFlash();
         const bonus = Math.round(kmh * 35);
         p.cash += bonus;
-        showToast(state, `📸 國家級區間追焦閃光！時速 ${kmh.toFixed(1)} km/h (+NT$${bonus})`, 'warn', 2.8);
+        showToast(state, `📸 ${track.route.cameraText || '國家級區間追焦'}閃光！時速 ${kmh.toFixed(1)} km/h (+NT$${bonus})`, 'warn', 2.8);
       }
     }
   }
@@ -520,7 +539,9 @@ export function stepSimulation(state, track, input, dtRaw, sfx) {
     const fGravity = totalMass * 9.81 * pNode.grade;
     const fRoll = p.speed > 0.05 ? totalMass * 9.81 * 0.0045 : 0;
     const cda = (p.sprinting ? 0.36 : 0.29) * (p.drafting ? 0.74 : 1.0);
-    const fDrag = 0.5 * 1.18 * cda * p.speed * p.speed;
+    // Drag follows the air speed the rider feels, so a tailwind faster than the bike pushes it along
+    const air = p.speed - (wind ? wind.tail : 0);
+    const fDrag = 0.5 * 1.18 * cda * air * Math.abs(air);
     const fDrive = p.watts > 5 ? (p.watts * 1.12) / Math.max(2.1, p.speed) : 0;
     const fBrake = input.brake ? 165 : 0;
 
@@ -531,7 +552,8 @@ export function stepSimulation(state, track, input, dtRaw, sfx) {
     const steerInput = (input.right ? 1 : 0) - (input.left ? 1 : 0) + input.dragSteer;
     const steerScale = Math.min(1, p.speed / 2.2);
     const centrifugal = -pNode.turnRate * p.speed * 1.55;
-    const targetVLat = steerInput * 6.8 * steerScale + centrifugal;
+    const gust = wind ? wind.cross * 0.16 * steerScale * (p.drafting ? 0.5 : 1) : 0;
+    const targetVLat = steerInput * 6.8 * steerScale + centrifugal + gust;
     p.vLat += (targetVLat - p.vLat) * Math.min(1, dt * 10);
     p.lat += p.vLat * dt;
 
@@ -586,7 +608,9 @@ export function stepSimulation(state, track, input, dtRaw, sfx) {
     r.watts = Math.round(r.wkg * 66 * wave * rubber);
     const mass = 73.5;
     const fG = mass * 9.81 * rNode.grade * 0.78;
-    const fD = 0.5 * 1.18 * 0.29 * r.speed * r.speed;
+    const rWind = windAt(track, rNode, state.elapsed);
+    const rAir = r.speed - (rWind ? rWind.tail : 0);
+    const fD = 0.5 * 1.18 * 0.29 * rAir * Math.abs(rAir);
     const fDrv = (r.watts * 1.08) / Math.max(2.4, r.speed);
     r.speed = Math.max(2.2, Math.min(20, r.speed + ((fDrv - fG - 3.2 - fD) / mass) * dt));
     r.s = Math.min(track.totalLength, r.s + r.speed * dt);
@@ -617,7 +641,7 @@ export function stepSimulation(state, track, input, dtRaw, sfx) {
       state.scooters.push({
         id: `scooter_${Date.now()}_${Math.random()}`,
         type: 'scooter',
-        name: oncoming ? '逆向山道猴改管車' : '刷卡山道猴重機',
+        name: oncoming ? (track.route.traffic?.oncoming || '逆向山道猴改管車') : (track.route.traffic?.same || '刷卡山道猴重機'),
         oncoming,
         s: oncoming ? Math.min(track.totalLength - 15, p.s + 95) : Math.max(2, p.s - 32),
         lat: oncoming ? (-1.2 + (Math.random() - 0.5) * 1.6) : (0.5 + (Math.random() - 0.5) * 2.2),
@@ -659,7 +683,7 @@ export function stepSimulation(state, track, input, dtRaw, sfx) {
           const wx = scNode.x + scNode.rx * sc.lat;
           const wz = scNode.z + scNode.rz * sc.lat;
           spawnSparks(state, wx, scNode.y + 1.1, wz, [1, 0.5, 0.1], 16);
-          addFloatingText(state, wx, scNode.y + 1.6, wz, '🔥 氮氣撞飛山道猴 +NT$2500', '#f97316');
+          addFloatingText(state, wx, scNode.y + 1.6, wz, `🔥 ${track.route.traffic?.hitText || '氮氣撞飛山道猴'} +NT$2500`, '#f97316');
           sfx.hit();
         } else {
           sc.koTimer = 1.6;
@@ -746,7 +770,7 @@ export function stepSimulation(state, track, input, dtRaw, sfx) {
     if (sp.life <= 0) state.sparks.splice(i, 1);
   }
 
-  // Check Summit Finish (風櫃嘴涼亭 6.1K)
+  // Check Finish
   const finishS = track.nodes[track.nodes.length - 8].s;
   if (p.s >= finishS) {
     state.finished = true;
@@ -756,7 +780,7 @@ export function stepSimulation(state, track, input, dtRaw, sfx) {
     }
     state.finishRank = rank;
     sfx.pickup();
-    showToast(state, `🏆 登頂風櫃嘴涼亭 (海拔 600m)！總排名第 ${rank} 名！`, 'warn', 8.0);
+    showToast(state, `🏆 ${track.route.finishToast}！總排名第 ${rank} 名！`, 'warn', 8.0);
   }
 }
 

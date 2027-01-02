@@ -8,11 +8,14 @@ import {
   projectToScreen
 } from './engine3d.js';
 import { buildFengguizuiWorldMesh, buildDynamicActorMeshes, buildBackdropMesh } from './world3d.js';
+import { buildRouteWorld, buildRouteBackdrop } from './scenery.js';
+import { lerpKeys } from './routes.js';
 import { sampleTrack } from './gameplay.js';
 
-// Both shaders explicitly declare identical precision mediump float & avoid mat3(mat4) for 100% iOS/Android WebGL 1.0 compatibility!
+// The vertex shader needs highp: the long routes reach thousands of metres from the origin.
+// No uniform is shared between the two shaders, so their precisions may differ. Avoids mat3(mat4) for WebGL 1.0.
 const VS_SRC = `
-precision mediump float;
+precision highp float;
 attribute vec3 aPos;
 attribute vec3 aNormal;
 attribute vec3 aColor;
@@ -109,15 +112,36 @@ export class FengguizuiRenderer {
         uTint: gl.getUniformLocation(prog, 'uTint')
       };
 
-      this.worldMesh = buildFengguizuiWorldMesh(gl, track);
-      this.backdropMesh = buildBackdropMesh(gl, track);
       this.actors = buildDynamicActorMeshes(gl);
+      this.buildWorld();
     } catch (err) {
       // Seamless 3D-Perspective Canvas2D Fallback if WebGL fails in sandboxed mobile webview!
       console.warn('WebGL fallback to 3D Canvas2D software renderer:', err);
       this.useFallback2D = true;
       this.glCanvas.style.display = 'none';
     }
+  }
+
+  buildWorld() {
+    const { gl, track } = this;
+    if (track.route.zones) {
+      this.world = buildRouteWorld(gl, track);
+      this.backdropMesh = buildRouteBackdrop(gl, track);
+    } else {
+      this.world = { chunks: [buildFengguizuiWorldMesh(gl, track)], landmarks: [], turbines: [], steam: [] };
+      this.backdropMesh = buildBackdropMesh(gl, track);
+    }
+  }
+
+  setTrack(track) {
+    if (track === this.track) return;
+    this.track = track;
+    this.camInitialized = false;
+    this.streaks = null;
+    if (this.useFallback2D) return;
+    const old = this.world;
+    for (const m of [...old.chunks, ...old.landmarks, this.backdropMesh, old.rotorMesh]) if (m) this.gl.deleteBuffer(m.buffer);
+    this.buildWorld();
   }
 
   resize() {
@@ -268,10 +292,17 @@ export class FengguizuiRenderer {
     }
 
     const { gl, loc } = this;
+    const route = track.route;
     const mist = Math.max(0, (pSample.t - 0.55) / 0.45);
-    const fogR = 0.56 + mist * 0.22;
-    const fogG = 0.73 + mist * 0.10;
-    const fogB = 0.88 - mist * 0.03;
+    let fogR = 0.56 + mist * 0.22;
+    let fogG = 0.73 + mist * 0.10;
+    let fogB = 0.88 - mist * 0.03;
+    let fogNear = 0.0068 + mist * 0.0055, fogFar = 0.0011 + mist * 0.0009;
+    if (route.fog) {
+      [fogR, fogG, fogB] = [1, 2, 3].map((c) => lerpKeys(route.fog, pSample.t, c));
+      fogNear = route.fogDensity;
+      fogFar = 0.0009;
+    }
 
     gl.viewport(0, 0, this.glCanvas.width, this.glCanvas.height);
     gl.clearColor(fogR, fogG, fogB, 1.0);
@@ -283,13 +314,31 @@ export class FengguizuiRenderer {
     gl.uniformMatrix4fv(loc.uVP, false, this.matVP);
     gl.uniform3f(loc.uCamPos, this.camEye[0], this.camEye[1], this.camEye[2]);
     gl.uniform3f(loc.uFogColor, fogR, fogG, fogB);
-    gl.uniform1f(loc.uFogDensity, 0.0068 + mist * 0.0055);
 
     // Hazy distant 陽明山 ranges & north-coast sea drawn with lighter fog
-    gl.uniform1f(loc.uFogDensity, 0.0011 + mist * 0.0009);
-    this.bindAndDraw(this.backdropMesh, this.matIdentity);
-    gl.uniform1f(loc.uFogDensity, 0.0068 + mist * 0.0055);
-    this.bindAndDraw(this.worldMesh, this.matIdentity);
+    gl.uniform1f(loc.uFogDensity, fogFar);
+    if (route.zones) {
+      // The horizon travels with the rider and never hides the world in front of it
+      mat4FromBasis(this.matActor, pSample.x, pSample.y, pSample.z, 0, 0, 1, 0, 1);
+      this.matActor[0] = 1;
+      this.bindAndDraw(this.backdropMesh, this.matActor);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+    } else {
+      this.bindAndDraw(this.backdropMesh, this.matIdentity);
+    }
+    const near = (m, range) => m.r === undefined || Math.hypot(m.cx - pSample.x, m.cz - pSample.z) - m.r < range;
+    gl.uniform1f(loc.uFogDensity, fogNear);
+    for (const m of this.world.chunks) if (near(m, 2.1 / fogNear)) this.bindAndDraw(m, this.matIdentity);
+    // Landmarks get thinner haze so the big bridges and towers show up early
+    gl.uniform1f(loc.uFogDensity, fogNear * 0.55);
+    for (const m of this.world.landmarks) if (near(m, 3 / fogNear)) this.bindAndDraw(m, this.matIdentity);
+    for (const t of this.world.turbines) {
+      if (Math.hypot(t.x - pSample.x, t.z - pSample.z) > 800) continue;
+      const w = state.wind || { wx: 0, wz: 1, speed: 6 };
+      mat4FromBasis(this.matActor, t.x, t.y, t.z, -w.wx || 0.01, 0, -w.wz, performance.now() * 0.0016 + t.x, 1);
+      this.bindAndDraw(this.world.rotorMesh, this.matActor);
+    }
+    gl.uniform1f(loc.uFogDensity, fogNear);
 
     if (state.cameraMode !== 'fpv') {
       this.drawCyclist(pSample, p.lat, p.wastedTimer > 0 ? 1.25 : p.lean, p.pedalPhase, this.actors.playerTorso, {
@@ -443,7 +492,9 @@ export class FengguizuiRenderer {
     if (clearFirst) ctx.clearRect(0, 0, cssW, cssH);
 
     const p = state.player;
-    if (p.turboTimer > 0 || p.speed > 11.5) {
+    this.drawSteam(ctx, state);
+    this.drawWind(ctx, state, _pSample);
+    if (p.turboTimer > 0 || p.speed > (track.route.zones ? 16 : 11.5)) {
       ctx.strokeStyle = p.turboTimer > 0 ? 'rgba(251, 146, 60, 0.34)' : 'rgba(226, 232, 240, 0.22)';
       ctx.lineWidth = 2;
       for (let i = 0; i < 14; i++) {
@@ -489,7 +540,8 @@ export class FengguizuiRenderer {
       const ss = sampleTrack(track, Math.max(0, Math.min(track.totalLength - 1, sc.s)));
       const scr = projectToScreen(this.matVP, ss.x + ss.rx * sc.lat, ss.y + 1.85, ss.z + ss.rz * sc.lat, cssW, cssH);
       if (!scr) continue;
-      const tag = sc.koTimer > 0 ? '💥 摔車倒地(可輾壓!)' : (sc.oncoming ? '⚠️ 逆向山道猴！' : '🛵 改管猴刷卡！');
+      const traffic = track.route.traffic || { oncomingTag: '⚠️ 逆向山道猴！', sameTag: '🛵 改管猴刷卡！' };
+      const tag = sc.koTimer > 0 ? '💥 摔車倒地(可輾壓!)' : (sc.oncoming ? traffic.oncomingTag : traffic.sameTag);
       ctx.font = '700 12px system-ui, -apple-system, sans-serif';
       const tw = ctx.measureText(tag).width + 14;
       ctx.fillStyle = sc.koTimer > 0 ? 'rgba(120, 53, 15, 0.88)' : 'rgba(153, 27, 27, 0.86)';
@@ -498,12 +550,29 @@ export class FengguizuiRenderer {
       ctx.fillText(tag, scr.x, scr.y - 4);
     }
 
+    const next = track.landmarks.find((l) => l.kind && l.s > p.s + 4);
+    if (next && next.s - p.s < (next.show || 160)) {
+      const n = track.nodes[next.i];
+      const scr = projectToScreen(this.matVP, n.x, n.y + 7.6, n.z, cssW, cssH);
+      if (scr && scr.x > 0 && scr.x < cssW) {
+        ctx.font = '700 13px system-ui, -apple-system, sans-serif';
+        const tw = ctx.measureText(next.name).width + 18;
+        const x = Math.max(tw / 2 + 4, Math.min(cssW - tw / 2 - 4, scr.x));
+        // Keep the plate below the HUD panels
+        const y = Math.max(cssW < 640 ? 290 : 240, scr.y);
+        ctx.fillStyle = 'rgba(4, 107, 71, 0.92)';
+        ctx.fillRect(x - tw / 2, y - 20, tw, 24);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(next.name, x, y - 4);
+      }
+    }
+
     const endNode = track.nodes[track.nodes.length - 8];
-    if (endNode.s - p.s < 320 && endNode.s - p.s > 0) {
+    if (!(next && next.s - p.s < 160) && endNode.s - p.s < 320 && endNode.s - p.s > 0) {
       const scr = projectToScreen(this.matVP, endNode.x, endNode.y + 7.2, endNode.z, cssW, cssH);
       if (scr) {
-        const remKm = (((endNode.s - p.s) / track.totalLength) * 6.1).toFixed(2);
-        const txt = `⛩️ 風櫃嘴涼亭 ${remKm} km`;
+        const remKm = (endNode.km - _pSample.km).toFixed(track.route.km > 100 ? 0 : 2);
+        const txt = `${track.route.finishLabel} ${remKm} km`;
         ctx.font = '700 13px system-ui, -apple-system, sans-serif';
         const tw = ctx.measureText(txt).width + 18;
         ctx.fillStyle = 'rgba(234, 88, 12, 0.9)';
@@ -531,6 +600,55 @@ export class FengguizuiRenderer {
     }
 
     ctx.restore();
+  }
+
+  // Fumarole and hot-spring steam
+  drawSteam(ctx, state) {
+    if (!this.world) return;
+    for (const [x, y, z] of this.world.steam) {
+      if (Math.hypot(x - this.camEye[0], z - this.camEye[2]) > 190) continue;
+      for (let k = 0; k < 5; k++) {
+        const u = ((performance.now() * 0.00028 + k / 5 + x * 0.13) % 1 + 1) % 1;
+        const scr = projectToScreen(this.matVP, x + u * 2.5, y + u * 9, z, this.cssW, this.cssH);
+        if (!scr || scr.w < 2) continue;
+        ctx.fillStyle = `rgba(250, 250, 245, ${0.34 * (1 - u) * Math.min(1, u * 6)})`;
+        ctx.beginPath();
+        ctx.arc(scr.x, scr.y, (1 + u * 3.2) * this.cssH / scr.w * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Wind streaks drift through the world at the true wind velocity, so riding as fast as a tailwind makes them hang still
+  drawWind(ctx, state, sample) {
+    const w = state.wind;
+    if (!w || w.speed < 1) return;
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - (this.windTime || now)) / 1000);
+    this.windTime = now;
+    const spawn = () => {
+      const f = 4 + Math.random() * 42, r = (Math.random() - 0.5) * 34;
+      return {
+        x: sample.x + sample.fx * f + sample.rx * r,
+        y: sample.y + 0.4 + Math.random() * 6,
+        z: sample.z + sample.fz * f + sample.rz * r,
+        life: Math.random() * 1.6
+      };
+    };
+    if (!this.streaks) this.streaks = Array.from({ length: 44 }, spawn);
+    const len = 0.1 + w.speed * 0.012;
+    ctx.lineCap = 'round';
+    this.streaks.forEach((s, i) => {
+      s.x += w.wx * dt; s.z += w.wz * dt; s.life -= dt;
+      const ahead = (s.x - sample.x) * sample.fx + (s.z - sample.z) * sample.fz;
+      if (s.life <= 0 || ahead < -1 || ahead > 60) { this.streaks[i] = spawn(); return; }
+      const a = projectToScreen(this.matVP, s.x, s.y, s.z, this.cssW, this.cssH);
+      const b = projectToScreen(this.matVP, s.x - w.wx * len, s.y, s.z - w.wz * len, this.cssW, this.cssH);
+      if (!a || !b) return;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${Math.min(0.62, 0.16 + w.speed * 0.03) * Math.min(1, s.life * 3)})`;
+      ctx.lineWidth = Math.max(0.8, Math.min(3, 22 / a.w));
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    });
   }
 
   renderMinimap(state, pSample) {

@@ -1,4 +1,4 @@
-import { generateFengguizuiTrack } from './engine3d.js';
+import { ROUTES, getTrack, routeShapeSvg } from './routes.js';
 import {
   createInitialGameState,
   sampleTrack,
@@ -17,7 +17,8 @@ export function initFengguizuiApp() {
   const overlayCanvas = document.getElementById('overlay-canvas');
   const minimapCanvas = document.getElementById('minimap-canvas');
 
-  const track = generateFengguizuiTrack();
+  const wanted = new URLSearchParams(window.location.search).get('route');
+  let track = getTrack(ROUTES.find((r) => r.id === wanted) || ROUTES[0]);
   const sfx = new SoundFX();
   const renderer = new FengguizuiRenderer(glCanvas, overlayCanvas, minimapCanvas, track);
   let state = createInitialGameState(track, 'gta');
@@ -34,6 +35,12 @@ export function initFengguizuiApp() {
   };
 
   const el = {
+    startTitle: document.getElementById('start-title'),
+    startIntro: document.getElementById('start-intro'),
+    routeCards: document.getElementById('route-cards'),
+    btnRoutes: document.getElementById('btn-routes'),
+    btnPickRoute: document.getElementById('btn-pick-route'),
+    windPill: document.getElementById('hud-wind'),
     startModal: document.getElementById('start-modal'),
     finishModal: document.getElementById('finish-modal'),
     btnStartTrainer: document.getElementById('btn-start-trainer'),
@@ -125,6 +132,39 @@ export function initFengguizuiApp() {
     el.manualBox.classList.toggle('hidden', auto);
     el.ergBox.classList.toggle('hidden', !auto);
   }
+
+  // Route picker: choosing a card swaps the world behind the menu right away
+  const cards = ROUTES.map((route) => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.innerHTML = `${routeShapeSvg(getTrack(route))}<span><b>${route.icon} ${route.name}</b><small>${route.tag}</small></span>`;
+    onTap(card, () => selectRoute(route));
+    el.routeCards.appendChild(card);
+    return card;
+  });
+
+  function selectRoute(route) {
+    track = getTrack(route);
+    renderer.setTrack(track);
+    state = createInitialGameState(track, state.mode);
+    cards.forEach((card, i) => {
+      card.className = `route-card ${ROUTES[i] === route ? 'selected' : ''}`;
+      card.setAttribute('aria-pressed', String(ROUTES[i] === route));
+    });
+    el.startTitle.textContent = route.title;
+    el.startIntro.innerHTML = route.intro;
+    document.title = `${route.title}｜3D 單車 GTA`;
+    applyModeUI();
+    updateHUD();
+  }
+
+  function openRoutePicker() {
+    el.finishModal.classList.add('hidden');
+    el.startModal.classList.remove('hidden');
+    selectRoute(track.route);
+  }
+  onTap(el.btnRoutes, openRoutePicker);
+  onTap(el.btnPickRoute, openRoutePicker);
 
   function startGame(mode) {
     sfx.init();
@@ -390,8 +430,8 @@ export function initFengguizuiApp() {
     el.rankBadge.textContent = `P${rank} / 8`;
     el.timerText.textContent = formatTime(state.elapsed);
 
-    const kmDone = (sample.t * 6.1).toFixed(2);
-    el.distText.textContent = `${kmDone} / 6.1 km · 海拔 ${Math.round(sample.elev)}m`;
+    const kmDone = sample.km.toFixed(track.route.km > 100 ? 0 : track.route.km > 50 ? 1 : 2);
+    el.distText.textContent = `${kmDone} / ${track.route.km} km · 海拔 ${Math.round(sample.elev)}m`;
     el.elevFill.style.width = `${Math.min(100, sample.t * 100).toFixed(1)}%`;
 
     el.wattsVal.textContent = `${p.watts}`;
@@ -432,6 +472,16 @@ export function initFengguizuiApp() {
         : (p.turbos > 0 ? `🔥 氮氣 (${p.turbos})` : '🍼 空');
     }
 
+    el.windPill.classList.toggle('hidden', !state.wind);
+    if (state.wind) {
+      const { wx, wz, speed, tail, cross, label } = state.wind;
+      // Arrow points where the wind blows relative to the rider: up means tailwind
+      const deg = Math.round(Math.atan2(wx * sample.rx + wz * sample.rz, wx * sample.fx + wz * sample.fz) * 180 / Math.PI);
+      const feel = Math.abs(cross) > Math.abs(tail) ? '側風' : (tail > 0 ? '順風' : '逆風');
+      el.windPill.innerHTML = `<i style="transform:rotate(${deg}deg)">⬆</i> ${label} ${speed.toFixed(0)} m/s ${feel}`;
+      el.windPill.dataset.feel = feel;
+    }
+
     el.toastBanner.classList.toggle('hidden', state.toast.timer <= 0);
     if (state.toast.timer > 0) el.toastBanner.textContent = state.toast.text;
 
@@ -447,10 +497,10 @@ export function initFengguizuiApp() {
 
     if (state.finished && el.finishModal.classList.contains('hidden')) {
       const avgW = state.avgWattsSamples > 0 ? Math.round(state.avgWattsAccum / state.avgWattsSamples) : p.watts;
-      el.sumTitle.textContent = `🏆 風櫃嘴涼亭登頂成功！ (海拔 600m)`;
+      el.sumTitle.textContent = track.route.finishTitle;
       el.sumSub.textContent = state.mode === 'gta'
-        ? `你在萬溪山道一路狂踩猛踹，制霸風櫃嘴山頂！`
-        : `完成 6.1 km 經典陽明山前哨戰爬坡計時！`;
+        ? track.route.finishSubGta
+        : track.route.finishSubTrainer;
       el.sumRank.textContent = `第 ${state.finishRank} 名 / 8`;
       el.sumTime.textContent = formatTime(state.elapsed);
       el.sumWatts.textContent = `${avgW}W (${(avgW / p.weightKg).toFixed(2)} W/kg)`;
@@ -476,6 +526,7 @@ export function initFengguizuiApp() {
     if (!state.started) {
       state.elapsed += dt;
       state.player.s = 6 + (state.elapsed * 4.5) % 160;
+      state.wind = null;
       state.player.pedalPhase += dt * 7.5;
     } else {
       stepSimulation(state, track, input, dt, sfx);
@@ -486,6 +537,6 @@ export function initFengguizuiApp() {
     requestAnimationFrame(frame);
   }
 
-  applyModeUI();
+  selectRoute(track.route);
   requestAnimationFrame(frame);
 }
