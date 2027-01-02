@@ -1,17 +1,18 @@
-import { MeshBuilder } from './engine3d.js';
+import { MeshBuilder, MAT, addMountainRange } from './engine3d.js';
 
 export function buildFengguizuiWorldMesh(gl, track) {
   const mb = new MeshBuilder();
+  mb.quadMat = MAT.GROUND;
   const { nodes, roadHalfWidth } = track;
   const hw = roadHalfWidth;
 
-  const cAsphaltA = [0.19, 0.21, 0.24];
-  const cAsphaltB = [0.17, 0.19, 0.22];
-  const cDoubleYellow = [0.95, 0.75, 0.12];
-  const cWhiteLine = [0.88, 0.90, 0.92];
-  const cWall = [0.46, 0.48, 0.50];
-  const cWallDark = [0.35, 0.37, 0.39];
-  const cGuard = [0.74, 0.77, 0.81];
+  const cAsphaltA = [0.19, 0.21, 0.24, MAT.ASPHALT];
+  const cAsphaltB = cAsphaltA;
+  const cDoubleYellow = [0.95, 0.75, 0.12, 0];
+  const cWhiteLine = [0.88, 0.90, 0.92, 0];
+  const cWall = [0.50, 0.52, 0.53, MAT.CONCRETE];
+  const cWallDark = cWall;
+  const cGuard = [0.74, 0.77, 0.81, MAT.GLOSS];
   const cSlopeHigh = [0.17, 0.38, 0.21];
   const cSlopeMid = [0.22, 0.45, 0.24];
   const cValley = [0.12, 0.28, 0.16];
@@ -74,7 +75,7 @@ export function buildFengguizuiWorldMesh(gl, track) {
     if (isStream) {
       // 外雙溪: rocky stream bed, water ribbon and far forested bank
       mb.addQuad(pt(n0, hw + 22.0, -16.0), pt(n0, hw + 31.0, -16.2), pt(n1, hw + 31.0, -16.2), pt(n1, hw + 22.0, -16.0), [0.48, 0.47, 0.42]);
-      mb.addQuad(pt(n0, hw + 24.0, -15.85), pt(n0, hw + 29.0, -15.85), pt(n1, hw + 29.0, -15.85), pt(n1, hw + 24.0, -15.85), (i % 2) ? [0.30, 0.58, 0.66] : [0.36, 0.64, 0.72]);
+      mb.addQuad(pt(n0, hw + 24.0, -15.85), pt(n0, hw + 29.0, -15.85), pt(n1, hw + 29.0, -15.85), pt(n1, hw + 24.0, -15.85), [0.24, 0.50, 0.56, MAT.WATER]);
       mb.addQuad(pt(n0, hw + 31.0, -16.2), pt(n0, hw + 52.0, 8.0), pt(n1, hw + 52.0, 8.0), pt(n1, hw + 31.0, -16.2), [0.14, 0.34, 0.18]);
       if (i % 3 === 0) {
         const r1 = pt(n0, hw + 23.5 + rnd * 6, -15.7);
@@ -215,93 +216,168 @@ export function buildFengguizuiWorldMesh(gl, track) {
 }
 
 export function addTree(mb, x, y, z, scale, isBamboo) {
-  if (isBamboo) {
-    mb.addBox(x, y + 1.4 * scale, z, 0.18 * scale, 2.8 * scale, 0.18 * scale, [0.32, 0.52, 0.22]);
-    mb.addCone(x, y + 2.2 * scale, z, 1.25 * scale, 2.5 * scale, 6, [0.26, 0.58, 0.24]);
-  } else {
-    mb.addBox(x, y + 0.9 * scale, z, 0.38 * scale, 1.8 * scale, 0.38 * scale, [0.38, 0.26, 0.16]);
-    mb.addCone(x, y + 1.5 * scale, z, 1.65 * scale, 2.3 * scale, 7, [0.14, 0.40, 0.19]);
-    mb.addCone(x, y + 2.8 * scale, z, 1.25 * scale, 1.9 * scale, 7, [0.18, 0.48, 0.22]);
+  if (isBamboo) { addBambooClump(mb, x, y, z, scale * 0.7); return; }
+  // Tapering evergreen: overlapping leafy tiers instead of hard cones
+  mb.addTube([x, y - 0.4, z], [x, y + 2.2 * scale, z], 0.2 * scale, 0.12 * scale, BARK, 6);
+  const tone = 0.9 + hash01(x + z) * 0.25;
+  for (let k = 0; k < 4; k++) {
+    const r = (1.55 - k * 0.36) * scale;
+    mb.addEllipsoid(x, y + (1.5 + k * 0.85) * scale, z, r, 0.85 * scale, r, leaf(0.15 * tone, (0.37 + k * 0.03) * tone, 0.19 * tone), 8, 4, 0.3, 0.55);
   }
 }
 
+const BARK = [0.34, 0.25, 0.17];
+const leaf = (r, g, b) => [r, g, b, MAT.LEAF];
+
 // Reusable Dynamic Meshes for Cyclists, Scooters (山道猴), Weapons & Pickups
 export function buildDynamicActorMeshes(gl) {
-  // 1. Road Bike Frame + Wheels
-  const bikeBuilder = new MeshBuilder();
-  // Rear & Front carbon deep-section wheels
-  bikeBuilder.addCylinder(0, 0.34, -0.52, 0.34, 0.34, 0.07, 12, [0.12, 0.13, 0.15], 'x');
-  bikeBuilder.addCylinder(0, 0.34, -0.52, 0.24, 0.24, 0.08, 10, [0.28, 0.30, 0.34], 'x');
-  bikeBuilder.addCylinder(0, 0.34, 0.54, 0.34, 0.34, 0.07, 12, [0.12, 0.13, 0.15], 'x');
-  bikeBuilder.addCylinder(0, 0.34, 0.54, 0.24, 0.24, 0.08, 10, [0.28, 0.30, 0.34], 'x');
-  // Frame tubes
-  bikeBuilder.addBox(0, 0.58, 0.0, 0.07, 0.07, 0.92, [0.92, 0.94, 0.96]);
-  bikeBuilder.addBox(0, 0.46, -0.25, 0.07, 0.48, 0.07, [0.92, 0.94, 0.96]);
-  bikeBuilder.addBox(0, 0.54, 0.45, 0.07, 0.52, 0.08, [0.92, 0.94, 0.96]);
-  // Drop handlebars & saddle
-  bikeBuilder.addBox(0, 0.84, 0.48, 0.46, 0.06, 0.12, [0.16, 0.17, 0.19]);
-  bikeBuilder.addBox(0, 0.82, -0.28, 0.14, 0.06, 0.26, [0.14, 0.14, 0.16]);
-  const bikeMesh = bikeBuilder.upload(gl);
+  const mesh = (build) => { const mb = new MeshBuilder(); build(mb); return mb.upload(gl); };
+  const gloss = (r, g, b) => [r, g, b, MAT.GLOSS];
+  const BLACK = gloss(0.07, 0.075, 0.085);
+  const SKIN = [0.86, 0.65, 0.50];
+  const SILVER = gloss(0.75, 0.78, 0.82);
 
-  // 2. Cyclist Torso + Helmet builder factory (per jersey color)
-  function makeRiderTorso(jerseyCol, helmetCol) {
-    const rb = new MeshBuilder();
-    // Shorts/hips
-    rb.addBox(0, 0.92, -0.20, 0.30, 0.22, 0.28, [0.13, 0.15, 0.18]);
-    // Aero leaning torso
-    rb.addBox(0, 1.14, 0.02, 0.34, 0.28, 0.52, jerseyCol);
-    // Arms reaching hoods
-    rb.addBox(-0.18, 1.00, 0.30, 0.09, 0.34, 0.12, [0.92, 0.74, 0.60]);
-    rb.addBox(0.18, 1.00, 0.30, 0.09, 0.34, 0.12, [0.92, 0.74, 0.60]);
-    // Head + Aero Helmet + Cycling Visor
-    rb.addBox(0, 1.33, 0.26, 0.21, 0.22, 0.22, [0.92, 0.74, 0.60]);
-    rb.addBox(0, 1.43, 0.24, 0.25, 0.14, 0.32, helmetCol);
-    rb.addBox(0, 1.35, 0.37, 0.22, 0.08, 0.05, [0.10, 0.75, 0.95]);
-    return rb.upload(gl);
+  // Frame: round carbon tubes around bottom bracket (0, .30, -.04)
+  const bikeMesh = mesh((b) => {
+    const PAINT = gloss(0.93, 0.95, 0.97), ACCENT = gloss(0.95, 0.38, 0.08);
+    const bb = [0, 0.30, -0.04], seat = [0, 0.80, -0.20], head = [0, 0.80, 0.37], headLow = [0, 0.66, 0.41];
+    b.addTube(bb, seat, 0.026, 0.02, PAINT, 8);
+    b.addTube([0, 0.74, -0.18], head, 0.022, 0.024, PAINT, 8);
+    b.addTube(bb, headLow, 0.036, 0.032, ACCENT, 8);
+    b.addTube(headLow, head, 0.03, 0.028, PAINT, 8);
+    for (const s of [-1, 1]) {
+      b.addTube(bb, [s * 0.055, 0.34, -0.52], 0.015, 0.012, PAINT, 6);
+      b.addTube([0, 0.70, -0.17], [s * 0.055, 0.34, -0.52], 0.012, 0.01, PAINT, 6);
+      b.addTube([0, 0.67, 0.41], [s * 0.055, 0.34, 0.54], 0.018, 0.012, BLACK, 6);
+      // Drop bars: tops, hood, curve, drop
+      const pts = [[0, 0.87, 0.44], [s * 0.19, 0.87, 0.45], [s * 0.205, 0.86, 0.55], [s * 0.21, 0.79, 0.58], [s * 0.21, 0.73, 0.53], [s * 0.215, 0.72, 0.44]];
+      for (let k = 1; k < pts.length; k++) b.addTube(pts[k - 1], pts[k], 0.014, 0.014, BLACK, 6, true);
+      b.addTube([s * 0.205, 0.86, 0.53], [s * 0.205, 0.93, 0.59], 0.022, 0.016, BLACK, 6, true);
+    }
+    b.addTube([0, 0.80, 0.37], [0, 0.87, 0.44], 0.018, 0.018, BLACK, 6);
+    b.addTube(seat, [0, 0.89, -0.23], 0.016, 0.016, BLACK, 6);
+    b.addEllipsoid(0, 0.905, -0.27, 0.072, 0.022, 0.12, BLACK, 10, 5);
+    b.addEllipsoid(0, 0.905, -0.14, 0.026, 0.018, 0.11, BLACK, 8, 5);
+    b.addTorus(0.05, 0.30, -0.04, 0.085, 0.01, SILVER, 18, 5);
+    b.addTube([0.05, 0.385, -0.04], [0.05, 0.38, -0.52], 0.006, 0.006, BLACK, 4);
+    b.addTube([0.05, 0.215, -0.04], [0.05, 0.30, -0.52], 0.006, 0.006, BLACK, 4);
+    b.addTube([0, 0.40, 0.03], [0, 0.56, 0.20], 0.034, 0.034, gloss(0.16, 0.62, 0.86), 8, true); // bottle
+    b.addEllipsoid(0, 0.80, -0.30, 0.025, 0.03, 0.02, [1.6, 0.15, 0.1], 6, 4); // tail light
+  });
+
+  const wheelMesh = mesh((b) => {
+    b.addTorus(0, 0, 0, 0.325, 0.016, [0.05, 0.05, 0.06], 32, 7);
+    b.addTorus(0, 0, 0, 0.285, 0.030, gloss(0.13, 0.14, 0.16), 32, 7, 0.45);
+    b.addTube([-0.04, 0, 0], [0.04, 0, 0], 0.022, 0.022, SILVER, 8, true);
+    for (let k = 0; k < 14; k++) {
+      const a = (k / 14) * Math.PI * 2;
+      b.addTube([k % 2 ? 0.025 : -0.025, 0, 0], [0, Math.cos(a) * 0.265, Math.sin(a) * 0.265], 0.0035, 0.0035, SILVER, 3);
+    }
+    // Rim decals make the spin readable
+    for (const a of [0.3, 0.3 + Math.PI]) for (let k = 0; k < 5; k++) {
+      const t = a + k * 0.11;
+      for (const s of [-1, 1]) b.addEllipsoid(s * 0.014, Math.cos(t) * 0.285, Math.sin(t) * 0.285, 0.003, 0.014, 0.014, [0.95, 0.95, 0.95], 5, 3);
+    }
+  });
+
+  // Rider above the hips, hands on the hoods. Legs are posed separately every frame.
+  function makeRiderTorso(jersey, helmet) {
+    const J = jersey, H = gloss(...helmet), BIB = [0.07, 0.08, 0.10];
+    return mesh((b) => {
+      b.addEllipsoid(0, 0.97, -0.21, 0.155, 0.12, 0.15, BIB, 12, 7);
+      b.addTube([0, 1.00, -0.17], [0, 1.18, 0.06], 0.135, 0.155, J, 12);
+      b.addEllipsoid(0, 1.19, 0.08, 0.185, 0.135, 0.165, J, 14, 8);
+      b.addTube([0, 1.10, -0.08], [0, 1.02, -0.17], 0.148, 0.14, J.map((v) => v * 0.72), 12); // rear pockets
+      b.addEllipsoid(0, 1.30, 0.03, 0.05, 0.012, 0.09, [0.95, 0.95, 0.95], 6, 4);
+      for (const s of [-1, 1]) {
+        const sh = [s * 0.175, 1.22, 0.13], el = [s * 0.235, 1.02, 0.30], ha = [s * 0.205, 0.95, 0.55];
+        b.addEllipsoid(...sh, 0.07, 0.07, 0.075, J, 10, 6);
+        const mid = sh.map((v, k) => v + (el[k] - v) * 0.6);
+        b.addTube(sh, mid, 0.058, 0.05, J, 9);
+        b.addTube(mid, el, 0.043, 0.037, SKIN, 9);
+        b.addTube(el, ha, 0.037, 0.026, SKIN, 9, true);
+        b.addEllipsoid(s * 0.205, 0.955, 0.56, 0.032, 0.03, 0.045, [0.10, 0.10, 0.12], 8, 5);
+      }
+      b.addTube([0, 1.26, 0.16], [0, 1.37, 0.25], 0.055, 0.05, SKIN, 9);
+      b.addEllipsoid(0, 1.42, 0.29, 0.085, 0.11, 0.098, SKIN, 12, 8);
+      b.addEllipsoid(0, 1.475, 0.265, 0.108, 0.085, 0.150, H, 14, 8);
+      for (const x of [-0.05, 0, 0.05]) b.addEllipsoid(x, 1.535, 0.25, 0.011, 0.028, 0.10, [0.08, 0.08, 0.1], 6, 5); // vents
+      b.addEllipsoid(0, 1.43, 0.365, 0.078, 0.026, 0.028, gloss(0.12, 0.55, 0.75), 10, 5); // glasses
+    });
   }
 
-  // 3. Single Leg Mesh for animated pedaling / melee kicks
-  const legBuilder = new MeshBuilder();
-  legBuilder.addBox(0, -0.18, 0, 0.12, 0.38, 0.13, [0.90, 0.70, 0.56]);
-  legBuilder.addBox(0, -0.38, 0.04, 0.12, 0.10, 0.22, [0.96, 0.96, 0.98]); // white cycling shoe
-  const legMesh = legBuilder.upload(gl);
+  // Unit limbs along +y from 0 to 1; the renderer stretches them between joints
+  const limb = (r0, r1, c, c2 = c, split = 1) => mesh((b) => {
+    b.addTube([0, 0, 0], [0, split, 0], r0, r0 + (r1 - r0) * split, c, 10);
+    if (split < 1) b.addTube([0, split, 0], [0, 1, 0], r0 + (r1 - r0) * split, r1, c2, 10);
+  });
+  const shoeMesh = mesh((b) => {
+    b.addEllipsoid(0, 0.02, 0.04, 0.045, 0.045, 0.125, gloss(0.95, 0.96, 0.98), 10, 6);
+    b.addEllipsoid(0, -0.02, 0.04, 0.04, 0.014, 0.11, BLACK, 8, 4);
+  });
+  const jointMesh = mesh((b) => b.addEllipsoid(0, 0, 0, 1, 1, 1, SKIN, 10, 7));
 
-  // 4. Mountain Monkey Scooter ("山道猴改管車")
-  const scooterBuilder = new MeshBuilder();
-  scooterBuilder.addCylinder(0, 0.28, -0.50, 0.28, 0.28, 0.16, 10, [0.12, 0.12, 0.14], 'x');
-  scooterBuilder.addCylinder(0, 0.28, 0.52, 0.28, 0.28, 0.16, 10, [0.12, 0.12, 0.14], 'x');
-  // Loud neon scooter body + exhaust pipe (改裝排氣管)
-  scooterBuilder.addBox(0, 0.52, -0.05, 0.44, 0.34, 1.15, [0.92, 0.16, 0.22]);
-  scooterBuilder.addBox(0, 0.78, 0.38, 0.40, 0.42, 0.28, [0.18, 0.20, 0.24]);
-  scooterBuilder.addBox(0.25, 0.38, -0.45, 0.10, 0.10, 0.52, [0.78, 0.80, 0.84]); // loud pipe
-  // Rider in hoodie
-  scooterBuilder.addBox(0, 1.05, -0.06, 0.38, 0.48, 0.32, [0.15, 0.15, 0.18]);
-  scooterBuilder.addBox(0, 1.42, 0.02, 0.28, 0.28, 0.30, [0.95, 0.85, 0.15]); // full-face helmet
-  const scooterMesh = scooterBuilder.upload(gl);
+  const scooterMesh = mesh((b) => {
+    const RED = gloss(0.86, 0.12, 0.16), HOOD = [0.13, 0.14, 0.18];
+    for (const z of [-0.55, 0.58]) {
+      b.addTorus(0, 0.25, z, 0.19, 0.065, [0.06, 0.06, 0.07], 20, 8, 0.9);
+      b.addTube([-0.05, 0.25, z], [0.05, 0.25, z], 0.12, 0.12, SILVER, 12, true);
+    }
+    b.addEllipsoid(0, 0.58, -0.42, 0.19, 0.20, 0.42, RED, 14, 8);           // tail fairing
+    b.addTube([0, 0.33, -0.25], [0, 0.33, 0.30], 0.17, 0.15, gloss(0.16, 0.17, 0.20), 10, true); // floorboard
+    b.addTube([0, 0.38, 0.33], [0, 0.90, 0.38], 0.19, 0.13, RED, 12, true);  // leg shield
+    b.addEllipsoid(0, 0.43, 0.56, 0.10, 0.07, 0.24, RED, 10, 6);            // front fender
+    b.addTube([0, 0.30, 0.56], [0, 0.95, 0.40], 0.035, 0.035, BLACK, 8);
+    b.addTube([-0.30, 1.0, 0.33], [0.30, 1.0, 0.33], 0.022, 0.022, BLACK, 8, true);
+    b.addEllipsoid(0, 0.92, 0.47, 0.10, 0.085, 0.06, [1.6, 1.5, 1.2], 10, 6); // headlight
+    b.addEllipsoid(0, 0.60, -0.83, 0.11, 0.05, 0.04, [1.7, 0.15, 0.1], 8, 5);
+    b.addEllipsoid(0, 0.79, -0.28, 0.15, 0.06, 0.36, BLACK, 10, 6);         // seat
+    b.addTube([0.20, 0.30, -0.30], [0.24, 0.44, -0.92], 0.05, 0.075, SILVER, 10, true); // loud pipe
+    for (const s of [-1, 1]) {
+      b.addTube([s * 0.10, 0.88, -0.20], [s * 0.15, 0.78, 0.18], 0.085, 0.07, [0.16, 0.22, 0.36], 9, true);
+      b.addTube([s * 0.15, 0.78, 0.18], [s * 0.14, 0.42, 0.14], 0.065, 0.05, [0.16, 0.22, 0.36], 9, true);
+      b.addTube([s * 0.19, 1.36, -0.12], [s * 0.27, 1.12, 0.08], 0.065, 0.055, HOOD, 9, true);
+      b.addTube([s * 0.27, 1.12, 0.08], [s * 0.26, 1.02, 0.32], 0.052, 0.04, HOOD, 9, true);
+    }
+    b.addTube([0, 0.90, -0.24], [0, 1.34, -0.14], 0.16, 0.19, HOOD, 12, true);
+    b.addEllipsoid(0, 1.62, -0.06, 0.145, 0.155, 0.165, gloss(0.96, 0.80, 0.12), 14, 9);
+    b.addEllipsoid(0, 1.62, 0.055, 0.115, 0.065, 0.065, gloss(0.06, 0.08, 0.12), 12, 6);
+  });
 
-  // 5. Pickup Crate / Water Bottle Projectile / Spark Cube
-  const crateBuilder = new MeshBuilder();
-  crateBuilder.addBox(0, 0.45, 0, 0.55, 0.55, 0.55, [0.15, 0.85, 0.55]);
-  crateBuilder.addBox(0, 0.45, 0, 0.62, 0.16, 0.62, [0.98, 0.84, 0.18]);
-  const crateMesh = crateBuilder.upload(gl);
+  // Pickup: glowing capsule inside a golden ring
+  const crateMesh = mesh((b) => {
+    b.addTorus(0, 0.55, 0, 0.48, 0.045, gloss(0.98, 0.82, 0.25), 32, 8);
+    b.addEllipsoid(0, 0.55, 0, 0.24, 0.30, 0.24, gloss(0.55, 0.95, 0.80), 16, 10);
+    b.addTube([0, 0.82, 0], [0, 0.92, 0], 0.09, 0.07, gloss(0.95, 0.96, 0.98), 10, true);
+  });
+  const bottleMesh = mesh((b) => {
+    b.addTube([0, 0, -0.16], [0, 0, 0.12], 0.10, 0.10, gloss(0.20, 0.72, 0.94), 12, true);
+    b.addTube([0, 0, 0.18], [0, 0, 0.27], 0.06, 0.035, gloss(0.96, 0.97, 0.98), 10, true);
+  });
 
-  const bottleBuilder = new MeshBuilder();
-  bottleBuilder.addBox(0, 0, 0, 0.24, 0.24, 0.42, [0.18, 0.78, 0.98]);
-  const bottleMesh = bottleBuilder.upload(gl);
+  // Soft contact shadow: darkness is stored in the red channel and fades to the rim
+  const shadowMesh = mesh((b) => {
+    const N = 20;
+    for (let k = 0; k < N; k++) {
+      const a = (k / N) * Math.PI * 2, c = ((k + 1) / N) * Math.PI * 2, up = [0, 1, 0];
+      b.vert([0, 0, 0], up, [0.62, 0, 0, MAT.SHADOW]);
+      b.vert([Math.cos(a), 0, Math.sin(a)], up, [0, 0, 0, MAT.SHADOW]);
+      b.vert([Math.cos(c), 0, Math.sin(c)], up, [0, 0, 0, MAT.SHADOW]);
+    }
+  });
 
   return {
-    bikeMesh,
-    playerTorso: makeRiderTorso([0.96, 0.45, 0.10], [0.98, 0.98, 0.98]),
+    bikeMesh, wheelMesh, shoeMesh, jointMesh, shadowMesh, scooterMesh, crateMesh, bottleMesh,
+    thighMesh: limb(0.082, 0.055, [0.07, 0.08, 0.10], SKIN, 0.72),
+    shinMesh: limb(0.054, 0.034, SKIN, [0.94, 0.95, 0.96], 0.74),
+    crankMesh: limb(0.014, 0.011, BLACK),
+    playerTorso: makeRiderTorso([0.96, 0.42, 0.07], [0.97, 0.97, 0.98]),
     rivalTorsos: [
-      makeRiderTorso([0.12, 0.68, 0.92], [0.14, 0.22, 0.30]),
-      makeRiderTorso([0.18, 0.78, 0.42], [0.95, 0.95, 0.95]),
-      makeRiderTorso([0.92, 0.75, 0.12], [0.20, 0.20, 0.22]),
-      makeRiderTorso([0.88, 0.22, 0.28], [0.95, 0.85, 0.18])
-    ],
-    legMesh,
-    scooterMesh,
-    crateMesh,
-    bottleMesh
+      makeRiderTorso([0.10, 0.55, 0.85], [0.12, 0.18, 0.28]),
+      makeRiderTorso([0.13, 0.66, 0.38], [0.95, 0.95, 0.95]),
+      makeRiderTorso([0.92, 0.72, 0.10], [0.14, 0.14, 0.17]),
+      makeRiderTorso([0.84, 0.16, 0.30], [0.95, 0.82, 0.16])
+    ]
   };
 }
 
@@ -313,67 +389,79 @@ export function hash01(i) {
 // 筆筒樹 (Yangmingshan tree fern): slim dark trunk with drooping fronds
 export function addTreeFern(mb, x, y, z, s) {
   const h = 3.2 * s;
-  mb.addBox(x, y + h * 0.5, z, 0.22 * s, h, 0.22 * s, [0.24, 0.17, 0.12]);
-  const top = [x, y + h + 0.15 * s, z];
-  const N = 7;
+  mb.addTube([x, y - 0.4, z], [x, y + h, z], 0.13 * s, 0.09 * s, [0.24, 0.17, 0.12], 6);
+  const N = 10;
   for (let k = 0; k < N; k++) {
-    const a = (k / N) * Math.PI * 2 + s;
-    const ca = Math.cos(a), sa = Math.sin(a);
-    const L = 2.0 * s;
-    const mid = [x + ca * L * 0.55, y + h + 0.35 * s, z + sa * L * 0.55];
-    const tip = [x + ca * L, y + h - 0.7 * s, z + sa * L];
-    const w = 0.42 * s;
-    const px = -sa * w, pz = ca * w;
-    const col = (k % 2) ? [0.22, 0.52, 0.20] : [0.28, 0.60, 0.24];
-    mb.addTri(top, [mid[0] + px, mid[1], mid[2] + pz], [mid[0] - px, mid[1], mid[2] - pz], col);
-    mb.addTri([mid[0] + px, mid[1], mid[2] + pz], tip, [mid[0] - px, mid[1], mid[2] - pz], col);
+    const a = (k / N) * Math.PI * 2 + s, ca = Math.cos(a), sa = Math.sin(a);
+    const L = (1.9 + hash01(k + x) * 0.5) * s;
+    const g = 0.5 + hash01(k * 3 + z) * 0.14;
+    const col = leaf(g * 0.46, g, g * 0.38);
+    // Each frond arches up, then droops to a point
+    const spine = [[0, 0, 0.1], [0.35, 0.38, 0.30], [0.7, 0.22, 0.24], [1, -0.42, 0.02]].map(([d, up, w]) => {
+      const c = [x + ca * L * d, y + h + up * s, z + sa * L * d];
+      return [[c[0] - sa * w * s, c[1] - 0.06 * s, c[2] + ca * w * s], c, [c[0] + sa * w * s, c[1] - 0.06 * s, c[2] - ca * w * s]];
+    });
+    for (let j = 0; j < 3; j++) for (let m = 0; m < 2; m++) mb.flatQuad(spine[j][m], spine[j][m + 1], spine[j + 1][m + 1], spine[j + 1][m], col);
   }
 }
 
 // 樟樹 / 相思樹: rounded broadleaf canopy
 export function addBroadleaf(mb, x, y, z, s) {
-  mb.addBox(x, y + 1.0 * s, z, 0.4 * s, 2.0 * s, 0.4 * s, [0.36, 0.25, 0.16]);
-  mb.addCylinder(x, y + 1.7 * s, z, 2.0 * s, 1.3 * s, 1.0 * s, 8, [0.16, 0.40, 0.18]);
-  mb.addCylinder(x, y + 2.7 * s, z, 1.2 * s, 2.0 * s, 0.9 * s, 8, [0.20, 0.47, 0.21]);
-  mb.addCone(x, y + 3.6 * s, z, 1.2 * s, 0.7 * s, 8, [0.24, 0.52, 0.24]);
+  const r = hash01(x * 1.3 + z), tone = 0.88 + r * 0.3;
+  mb.addTube([x, y - 0.5, z], [x + 0.15 * s, y + 2.1 * s, z], 0.24 * s, 0.13 * s, BARK, 7);
+  mb.addTube([x, y + 1.3 * s, z], [x - 0.8 * s, y + 2.4 * s, z + 0.3 * s], 0.1 * s, 0.05 * s, BARK, 5);
+  const blob = (dx, dy, dz, w, h, g) => mb.addEllipsoid(x + dx * s, y + dy * s, z + dz * s, w * s, h * s, w * s,
+    leaf(0.19 * tone + r * 0.05, g * tone, 0.17 * tone), 8, 5, 0.32, 0.55);
+  const a = r * 6.28;
+  blob(Math.cos(a) * 0.85, 2.5, Math.sin(a) * 0.85, 1.25, 0.95, 0.40);
+  blob(Math.cos(a + 2.1) * 0.9, 2.7, Math.sin(a + 2.1) * 0.9, 1.2, 0.95, 0.43);
+  blob(Math.cos(a + 4.2) * 0.8, 2.6, Math.sin(a + 4.2) * 0.8, 1.15, 0.9, 0.41);
+  blob(0, 3.45, 0, 1.25, 1.0, 0.47);
 }
 
 // 竹林: clump of tall swaying bamboo stalks
 export function addBambooClump(mb, x, y, z, s) {
   for (let k = 0; k < 5; k++) {
-    const a = k * 1.256;
-    const r = 0.45 * s;
-    const bx = x + Math.cos(a) * r, bz = z + Math.sin(a) * r;
-    const h = (4.2 + (k % 3) * 0.9) * s;
-    mb.addBox(bx, y + h * 0.5, bz, 0.13 * s, h, 0.13 * s, [0.46, 0.62, 0.26]);
-    mb.addCone(bx + Math.cos(a) * 0.4 * s, y + h * 0.72, bz + Math.sin(a) * 0.4 * s, 0.9 * s, h * 0.42, 5, [0.30, 0.56, 0.22]);
+    const a = k * 1.256 + x, ca = Math.cos(a), sa = Math.sin(a);
+    const h = (4.4 + (k % 3) * 0.9) * s;
+    const foot = [x + ca * 0.35 * s, y - 0.3, z + sa * 0.35 * s];
+    const mid = [x + ca * 0.6 * s, y + h * 0.65, z + sa * 0.6 * s];
+    const tip = [x + ca * 1.5 * s, y + h, z + sa * 1.5 * s];
+    mb.addTube(foot, mid, 0.07 * s, 0.055 * s, [0.50, 0.64, 0.28], 5);
+    mb.addTube(mid, tip, 0.055 * s, 0.02 * s, [0.46, 0.60, 0.26], 5);
+    for (const [u, w] of [[0.15, 0.75], [0.75, 0.6]]) {
+      const c = mid.map((v, m) => v + (tip[m] - v) * u);
+      mb.addEllipsoid(c[0], c[1], c[2], w * s, 0.62 * s, w * s, leaf(0.34, 0.58 - k * 0.02, 0.22), 6, 4, 0.5, 0.5);
+    }
   }
 }
 
 // 芒草: pale silver-grass tufts typical of the Fengguizui ridge
 export function addSilverGrass(mb, x, y, z, s) {
-  mb.addCone(x, y, z, 0.7 * s, 1.0 * s, 5, [0.50, 0.58, 0.30]);
-  for (let k = 0; k < 4; k++) {
-    const a = k * 1.6 + s;
-    mb.addCone(x + Math.cos(a) * 0.35 * s, y + 0.8 * s, z + Math.sin(a) * 0.35 * s, 0.16 * s, 0.9 * s, 4, [0.90, 0.86, 0.74]);
+  for (let k = 0; k < 9; k++) {
+    const a = k * 0.72 + x, ca = Math.cos(a), sa = Math.sin(a), lean = 0.35 + hash01(k + z) * 0.5;
+    const h = (0.9 + hash01(k * 5 + x) * 0.6) * s, w = 0.07 * s;
+    const foot = (d) => [x + ca * 0.12 * s - sa * d, y - 0.1, z + sa * 0.12 * s + ca * d];
+    mb.addTri(foot(-w), foot(w), [x + ca * lean * s, y + h, z + sa * lean * s], [0.50, 0.58, 0.28]);
+    if (k % 2 === 0) { // feathery plume on a bending stalk
+      const b = [x + ca * 0.2 * s, y + h * 1.15, z + sa * 0.2 * s], t = [x + ca * 0.55 * s, y + h * 1.75, z + sa * 0.55 * s];
+      mb.addTube([x, y, z], b, 0.012 * s, 0.012 * s, [0.66, 0.62, 0.40], 3);
+      mb.addTube(b, t, 0.075 * s, 0.01 * s, [0.93, 0.89, 0.80], 5);
+    }
   }
 }
 
 // 水牛: grazing water buffalo like on nearby 擎天崗
 export function addBuffalo(mb, x, y, z, yaw) {
   const c = Math.cos(yaw), sn = Math.sin(yaw);
-  const at = (f, u) => [x + sn * f, y + u, z - c * f];
-  const dark = [0.20, 0.19, 0.20];
-  mb.addBox(x, y + 1.0, z, 1.0, 0.9, 2.0, dark, yaw);
-  const hd = at(1.15, 0.85);
-  mb.addBox(hd[0], hd[1], hd[2], 0.6, 0.55, 0.7, dark, yaw);
-  for (const side of [-1, 1]) {
-    const hx = hd[0] + c * side * 0.45, hz = hd[2] + sn * side * 0.45;
-    mb.addBox(hx, hd[1] + 0.3, hz, 0.55, 0.12, 0.14, [0.75, 0.70, 0.60], yaw);
-    for (const f of [-0.7, 0.7]) {
-      const lg = at(f, 0.3);
-      mb.addBox(lg[0] + c * side * 0.35, lg[1], lg[2] + sn * side * 0.35, 0.2, 0.6, 0.2, dark, yaw);
-    }
+  const at = (side, up, f) => [x + sn * f + c * side, y + up, z - c * f + sn * side];
+  const dark = [0.20, 0.19, 0.20], horn = [0.72, 0.68, 0.58];
+  mb.addTube(at(0, 1.05, -0.75), at(0, 1.1, 0.65), 0.52, 0.48, dark, 10, true);
+  mb.addTube(at(0, 1.1, 0.8), at(0, 0.95, 1.45), 0.3, 0.17, dark, 9, true);
+  for (const s of [-1, 1]) {
+    mb.addTube(at(s * 0.18, 1.2, 1.2), at(s * 0.6, 1.3, 1.0), 0.07, 0.05, horn, 6);
+    mb.addTube(at(s * 0.6, 1.3, 1.0), at(s * 0.72, 1.55, 0.75), 0.05, 0.015, horn, 6);
+    for (const f of [-0.75, 0.65]) mb.addTube(at(s * 0.3, 0.8, f), at(s * 0.3, -0.05, f), 0.14, 0.09, dark, 7);
   }
 }
 
@@ -390,27 +478,17 @@ export function buildBackdropMesh(gl, track) {
   const baseY = -45;
   // Basin floor
   const F = R * 1.6;
-  mb.addQuad([cx - F, baseY, cz - F], [cx + F, baseY, cz - F], [cx + F, baseY, cz + F], [cx - F, baseY, cz + F], [0.12, 0.28, 0.16]);
+  mb.addQuad([cx - F, baseY, cz - F], [cx + F, baseY, cz - F], [cx + F, baseY, cz + F], [cx - F, baseY, cz + F], [0.14, 0.30, 0.18, MAT.LEAF]);
   // Sea toward the north coast (金山・萬里), seen from the summit
   const seaDir = Math.atan2(track.nodes[track.nodes.length - 1].z - cz, track.nodes[track.nodes.length - 1].x - cx);
   const sx = cx + Math.cos(seaDir) * R * 1.25, sz = cz + Math.sin(seaDir) * R * 1.25;
   const S = R * 0.9;
-  mb.addQuad([sx - S, baseY + 3, sz - S], [sx + S, baseY + 3, sz - S], [sx + S, baseY + 3, sz + S], [sx - S, baseY + 3, sz + S], [0.28, 0.50, 0.70]);
-  // Mountain ring
-  const M = 22;
-  for (let k = 0; k < M; k++) {
-    const a = (k / M) * Math.PI * 2 + hash01(k) * 0.2;
-    let da = Math.abs(((a - seaDir + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
-    const nearSea = da < 0.6;
-    const dist = R + hash01(k + 50) * 160 + (nearSea ? 120 : 0);
-    const mx = cx + Math.cos(a) * dist, mz = cz + Math.sin(a) * dist;
-    let h = nearSea ? 50 + hash01(k + 9) * 40 : 150 + hash01(k + 7) * 160;
-    let r = 140 + hash01(k + 3) * 120;
-    if (k === 5) { h = 420; r = 260; } // 七星山 — tallest volcanic cone
-    if (k === 9) { h = 340; r = 230; } // 大屯山
-    const shade = 0.85 + hash01(k + 21) * 0.3;
-    mb.addCone(mx, baseY, mz, r, h, 9, [0.20 * shade, 0.36 * shade, 0.30 * shade]);
-    mb.addCone(mx + 40, baseY, mz - 30, r * 0.7, h * 0.65, 8, [0.16 * shade, 0.32 * shade, 0.24 * shade]);
-  }
+  mb.addQuad([sx - S, baseY + 3, sz - S], [sx + S, baseY + 3, sz - S], [sx + S, baseY + 3, sz + S], [sx - S, baseY + 3, sz + S], [0.16, 0.42, 0.58, MAT.WATER]);
+  // Mountain ring, lower where the sea shows through
+  const seaDeg = Math.atan2(Math.cos(seaDir), -Math.sin(seaDir)) * 180 / Math.PI;
+  addMountainRange(mb, cx, cz, baseY, seaDeg + 32, seaDeg + 328, R + 260, 150, 330, [0.22, 0.38, 0.32], 2);
+  addMountainRange(mb, cx, cz, baseY, seaDeg + 40, seaDeg + 320, R + 90, 60, 170, [0.18, 0.36, 0.25], 5);
+  // 七星山 — tallest volcanic cone
+  addMountainRange(mb, cx, cz, baseY, seaDeg + 80, seaDeg + 125, R + 330, 330, 450, [0.24, 0.40, 0.35], 9);
   return mb.upload(gl);
 }

@@ -533,6 +533,7 @@ export function initFengguizuiApp() {
       updateHUD();
     }
 
+    renderer.adaptQuality(dt);
     renderer.render(state);
     requestAnimationFrame(frame);
   }

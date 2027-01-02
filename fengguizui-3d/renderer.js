@@ -5,6 +5,7 @@ import {
   mat4LookAt,
   mat4Multiply,
   mat4FromBasis,
+  STRIDE,
   projectToScreen
 } from './engine3d.js';
 import { buildFengguizuiWorldMesh, buildDynamicActorMeshes, buildBackdropMesh } from './world3d.js';
@@ -12,48 +13,198 @@ import { buildRouteWorld, buildRouteBackdrop } from './scenery.js';
 import { lerpKeys } from './routes.js';
 import { sampleTrack } from './gameplay.js';
 
-// The vertex shader needs highp: the long routes reach thousands of metres from the origin.
-// No uniform is shared between the two shaders, so their precisions may differ. Avoids mat3(mat4) for WebGL 1.0.
+// The long routes reach thousands of metres from the origin, so positions need highp.
+// No uniform is shared between the two stages, so their precisions may differ. Avoids mat3(mat4) for WebGL 1.0.
 const VS_SRC = `
 precision highp float;
 attribute vec3 aPos;
 attribute vec3 aNormal;
-attribute vec3 aColor;
+attribute vec4 aColor;
 uniform mat4 uVP;
 uniform mat4 uModel;
 uniform vec3 uCamPos;
-varying vec3 vColor;
+varying vec4 vColor;
 varying vec3 vNormal;
-varying float vDist;
+varying vec3 vWorld;
+varying vec3 vView;
 void main() {
   vec4 wp = uModel * vec4(aPos, 1.0);
   gl_Position = uVP * wp;
   vNormal = (uModel * vec4(aNormal, 0.0)).xyz;
   vColor = aColor;
-  vDist = length(wp.xyz - uCamPos);
+  vWorld = wp.xyz;
+  vView = uCamPos - wp.xyz;
 }
 `;
 
-const FS_SRC = `
+const FS_COMMON = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
-varying vec3 vColor;
-varying vec3 vNormal;
-varying float vDist;
+#endif
 uniform vec3 uFogColor;
+uniform float uTime;
+const vec3 SUN = vec3(0.450, 0.821, 0.350);
+float hash(vec2 p) {
+  p = fract(p * vec2(0.1031, 0.1130));
+  p += dot(p, p.yx + 33.33);
+  return fract((p.x + p.y) * p.x * 7.13);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+vec3 skyColor(vec3 d) {
+  float h = max(0.0, d.y);
+  vec3 zenith = uFogColor * vec3(0.42, 0.66, 0.92);
+  vec3 c = mix(uFogColor, zenith, 1.0 - exp(-h * 2.6));
+  float s = max(0.0, dot(d, SUN));
+  return c + vec3(1.0, 0.82, 0.55) * (pow(s, 8.0) * 0.10 + pow(s, 90.0) * 0.25);
+}
+`;
+
+const FS_SRC = FS_COMMON + `
+varying vec4 vColor;
+varying vec3 vNormal;
+varying vec3 vWorld;
+varying vec3 vView;
 uniform float uFogDensity;
 uniform vec3 uTint;
 void main() {
+  float mat = floor(vColor.a + 0.5);
+  float dist = length(vView);
+  vec3 v = vView / max(dist, 0.001);
+  if (mat == 7.0) { // contact shadow
+    gl_FragColor = vec4(0.02, 0.03, 0.06, vColor.r * exp(-dist * 0.006));
+    return;
+  }
   vec3 n = normalize(vNormal + vec3(0.0, 0.0001, 0.0));
-  if (!gl_FrontFacing) n = -n;
-  vec3 sunDir = normalize(vec3(0.45, 0.82, 0.35));
-  float diff = max(0.0, dot(n, sunDir));
-  float hemi = 0.54 + 0.22 * n.y;
-  vec3 lit = (vColor * uTint) * (hemi + diff * 0.58);
-  float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vDist * vDist);
-  fogFactor = clamp(fogFactor, 0.0, 0.94);
-  gl_FragColor = vec4(mix(lit, uFogColor, fogFactor), 1.0);
+  if (dot(n, v) < 0.0) n = -n;
+  vec3 base = vColor.rgb * uTint;
+  float near = clamp(1.0 - dist / 70.0, 0.0, 1.0);
+  float gloss = 0.0;
+  // Horizontal coordinate along a wall, so its texture follows any heading
+  float along = dot(vWorld.xz, normalize(vec2(-n.z, n.x) + vec2(0.0001, 0.0)));
+
+  if (mat == 1.0) { // water: moving ripples, sky reflection and sun glitter
+    float far = clamp(dist / 420.0, 0.0, 1.0);
+    vec2 p = vWorld.xz;
+    float a = noise(p * 0.35 + uTime * vec2(0.55, 0.32)) + noise(p * 0.9 - uTime * vec2(0.4, 0.7)) * 0.6;
+    float b = noise(p * 0.35 + uTime * vec2(0.55, 0.32) + 0.6) + noise(p * 0.9 - uTime * vec2(0.4, 0.7) + 0.6) * 0.6;
+    float big = noise(p * 0.02 + uTime * 0.02);
+    n = normalize(vec3((b - a) * 0.45 * (1.0 - far * 0.7), 1.0, (big - 0.5) * 0.12 + (a - 0.8) * 0.16 * (1.0 - far * 0.7)));
+    float fres = 0.10 + 0.75 * pow(1.0 - max(0.0, dot(n, v)), 4.0);
+    vec3 rd = reflect(-v, n);
+    vec3 c = mix(base * (0.72 + big * 0.5), skyColor(vec3(rd.x, abs(rd.y), rd.z)), fres);
+    c += vec3(1.0, 0.92, 0.75) * pow(max(0.0, dot(rd, SUN)), 70.0) * 0.55;
+    float fogW = clamp(1.0 - exp(-uFogDensity * uFogDensity * dist * dist), 0.0, 0.96);
+    gl_FragColor = vec4(mix(c, uFogColor, fogW), 1.0);
+    return;
+  }
+  if (mat == 2.0 && abs(n.y) < 0.5) { // apartment facade: floors, windows, balconies
+    vec2 g = vec2(along / 2.7, vWorld.y / 3.3);
+    vec2 cell = floor(g), f = fract(g);
+    float fade = clamp(1.0 - dist / 480.0, 0.0, 1.0);
+    float soft = 0.02 + dist * 0.0006;
+    float win = smoothstep(0.16, 0.16 + soft, f.x) * (1.0 - smoothstep(0.84 - soft, 0.84, f.x))
+              * smoothstep(0.30, 0.30 + soft, f.y) * (1.0 - smoothstep(0.82 - soft, 0.82, f.y));
+    float r = hash(cell);
+    vec3 glass = mix(vec3(0.16, 0.22, 0.28), uFogColor * 0.85, 0.25 + 0.45 * r);
+    glass = mix(glass, vec3(0.95, 0.80, 0.52), step(0.90, r) * 0.6);
+    float mull = 1.0 - smoothstep(0.02, 0.05, abs(f.x - 0.5));
+    glass = mix(glass, base * 0.9, mull * near);
+    vec3 wall = base * (0.93 + 0.10 * noise(vec2(along * 0.4, vWorld.y * 0.12)));
+    wall *= 1.0 - 0.18 * (1.0 - smoothstep(0.0, 0.10, f.y));                          // floor slab shadow
+    wall = mix(wall, base * 0.72, step(0.55, hash(cell + 7.0)) * step(f.y, 0.30) * step(0.10, f.x) * step(f.x, 0.90) * 0.6); // railings
+    base = mix(mix(wall, glass, 0.38), mix(wall, glass, win), fade);
+    gloss = win * 0.25 * fade;
+  } else if (mat == 3.0) { // leaves: dappled light
+    float l = noise(vWorld.xz * 2.6 + vWorld.y * 1.9) * 0.6 + noise(vWorld.xz * 7.0 - vWorld.y * 5.0) * 0.4;
+    base *= mix(0.98, 0.66 + 0.68 * l, clamp(1.0 - dist / 130.0, 0.0, 1.0));
+    base *= 0.90 + 0.2 * noise(vWorld.xz * 0.05);
+    base += vec3(0.05, 0.06, 0.0) * l * near;
+  } else if (mat == 4.0) { // soil and grass
+    vec2 p = vWorld.xz;
+    float big = noise(p * 0.045) * 0.6 + noise(p * 0.16) * 0.4;
+    float fine = noise(p * 1.5 + vWorld.y) * 0.5 + noise(p * 5.5) * 0.5;
+    base *= 0.80 + 0.40 * big;
+    base *= mix(1.0, 0.76 + 0.48 * fine, near);
+    base = mix(base, base * vec3(1.16, 1.06, 0.72), smoothstep(0.55, 0.85, big) * 0.6);
+  } else if (mat == 5.0) { // weathered concrete
+    vec2 p = vec2(along + n.y * vWorld.x, vWorld.y + n.y * vWorld.z);
+    float stain = noise(vec2(p.x * 0.9, p.y * 0.18));
+    base *= 0.86 + 0.16 * stain + 0.10 * (noise(p * 4.0) - 0.5) * near;
+    float joint = 1.0 - smoothstep(0.0, 0.035, abs(fract(p.x / 4.0) - 0.5));
+    base *= 1.0 - 0.16 * joint * clamp(1.0 - dist / 110.0, 0.0, 1.0);
+  } else if (mat == 6.0) { // asphalt
+    vec2 p = vWorld.xz;
+    base *= 0.92 + 0.16 * noise(p * 0.22) + (noise(p * 9.0) - 0.5) * 0.30 * near + (hash(floor(p * 38.0)) - 0.5) * 0.16 * clamp(1.0 - dist / 14.0, 0.0, 1.0);
+    gloss = 0.10;
+  } else if (mat == 8.0) {
+    gloss = 0.7;
+  }
+
+  float diff = max(0.0, dot(n, SUN));
+  vec3 ambient = mix(vec3(0.34, 0.33, 0.30), vec3(0.52, 0.59, 0.68), n.y * 0.5 + 0.5);
+  vec3 lit = base * (ambient + vec3(0.78, 0.71, 0.58) * diff);
+  if (mat == 3.0) lit += base * vec3(0.30, 0.34, 0.10) * pow(max(0.0, dot(-v, SUN)), 2.0); // light through leaves
+  if (gloss > 0.0) {
+    vec3 h = normalize(v + SUN);
+    float fr = pow(1.0 - max(0.0, dot(n, v)), 4.0);
+    lit += vec3(1.0, 0.95, 0.85) * pow(max(0.0, dot(n, h)), 42.0) * gloss * 0.75;
+    lit = mix(lit, skyColor(reflect(-v, n)), fr * gloss * 0.55);
+  }
+  // Gentle contrast curve
+  lit = clamp(lit, 0.0, 1.0);
+  lit = mix(lit, lit * lit * (3.0 - 2.0 * lit), 0.22);
+  lit = mix(vec3(dot(lit, vec3(0.30, 0.59, 0.11))), lit, 0.88);
+  float fog = clamp(1.0 - exp(-uFogDensity * uFogDensity * dist * dist), 0.0, 0.96);
+  vec3 fogCol = uFogColor + vec3(0.10, 0.07, 0.02) * pow(max(0.0, dot(-v, SUN)), 4.0);
+  gl_FragColor = vec4(mix(lit, fogCol, fog), 1.0);
 }
 `;
+
+// Sky: gradient, sun and drifting clouds on a full-screen triangle
+const SKY_VS = `
+attribute vec2 aXY;
+varying vec2 vXY;
+void main() { vXY = aXY; gl_Position = vec4(aXY, 0.999, 1.0); }
+`;
+const SKY_FS = FS_COMMON + `
+varying vec2 vXY;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uFwd;
+uniform vec2 uWind;
+void main() {
+  vec3 d = normalize(uFwd + uRight * vXY.x + uUp * vXY.y);
+  vec3 c = skyColor(d);
+  if (d.y > 0.02) {
+    vec2 p = d.xz / (d.y + 0.12) * 1.5 + uWind * uTime * 0.0016;
+    float n = noise(p) * 0.50 + noise(p * 2.1 + 3.7) * 0.27 + noise(p * 4.3 + 9.1) * 0.15 + noise(p * 9.0) * 0.08;
+    float cover = smoothstep(0.50, 0.74, n);
+    float shade = smoothstep(0.50, 0.95, n);
+    vec3 cloud = mix(vec3(1.0, 0.99, 0.96), uFogColor * 0.90, shade * 0.55);
+    c = mix(c, cloud, cover * 0.86 * smoothstep(0.02, 0.22, d.y));
+  }
+  float s = max(0.0, dot(d, SUN));
+  c += vec3(1.0, 0.95, 0.80) * smoothstep(0.9988, 0.9994, s);
+  gl_FragColor = vec4(c, 1.0);
+}
+`;
+
+function linkProgram(gl, vs, fs) {
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compileShader(gl, gl.VERTEX_SHADER, vs));
+  gl.attachShader(prog, compileShader(gl, gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    throw new Error(gl.getProgramInfoLog(prog) || 'Program link failed');
+  }
+  return prog;
+}
 
 function compileShader(gl, type, src) {
   const sh = gl.createShader(type);
@@ -79,23 +230,22 @@ export class FengguizuiRenderer {
     this.matVP = createMat4();
     this.matIdentity = createMat4();
     this.matActor = createMat4();
+    this.matBody = createMat4();
+    this.matLocal = createMat4();
+    this.matPart = createMat4();
     this.camEye = [0, 3, 5];
     this.camTarget = [0, 1, -5];
     this.camInitialized = false;
     this.useFallback2D = false;
+    this.quality = 1;
+    this.slowFrames = 0;
 
     try {
       const gl = glCanvas.getContext('webgl', { antialias: true, alpha: false })
         || glCanvas.getContext('experimental-webgl');
       if (!gl) throw new Error('WebGL context unavailable');
 
-      const prog = gl.createProgram();
-      gl.attachShader(prog, compileShader(gl, gl.VERTEX_SHADER, VS_SRC));
-      gl.attachShader(prog, compileShader(gl, gl.FRAGMENT_SHADER, FS_SRC));
-      gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-        throw new Error(gl.getProgramInfoLog(prog) || 'Program link failed');
-      }
+      const prog = linkProgram(gl, VS_SRC, FS_SRC);
       gl.useProgram(prog);
 
       this.gl = gl;
@@ -109,8 +259,14 @@ export class FengguizuiRenderer {
         uCamPos: gl.getUniformLocation(prog, 'uCamPos'),
         uFogColor: gl.getUniformLocation(prog, 'uFogColor'),
         uFogDensity: gl.getUniformLocation(prog, 'uFogDensity'),
-        uTint: gl.getUniformLocation(prog, 'uTint')
+        uTint: gl.getUniformLocation(prog, 'uTint'),
+        uTime: gl.getUniformLocation(prog, 'uTime')
       };
+      const sky = linkProgram(gl, SKY_VS, SKY_FS);
+      this.sky = { prog: sky, aXY: gl.getAttribLocation(sky, 'aXY'), buffer: gl.createBuffer() };
+      for (const u of ['uFogColor', 'uTime', 'uRight', 'uUp', 'uFwd', 'uWind']) this.sky[u] = gl.getUniformLocation(sky, u);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.sky.buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
 
       this.actors = buildDynamicActorMeshes(gl);
       this.buildWorld();
@@ -140,17 +296,27 @@ export class FengguizuiRenderer {
     this.streaks = null;
     if (this.useFallback2D) return;
     const old = this.world;
-    for (const m of [...old.chunks, ...old.landmarks, this.backdropMesh, old.rotorMesh]) if (m) this.gl.deleteBuffer(m.buffer);
+    for (const m of [...old.chunks, ...old.landmarks, this.backdropMesh, this.backdropMesh.plain, old.rotorMesh, old.decalMesh]) if (m) this.gl.deleteBuffer(m.buffer);
     this.buildWorld();
+  }
+
+  // Phones that cannot hold about 40 fps render the 3D layer a little softer; text stays sharp
+  adaptQuality(dt) {
+    this.slowFrames = Math.max(0, this.slowFrames + (dt > 0.026 ? 1 : -1));
+    if (this.slowFrames > 50 && this.quality > 0.5) {
+      this.quality -= 0.17;
+      this.slowFrames = 0;
+    }
   }
 
   resize() {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const w = Math.max(300, window.innerWidth || 360);
     const h = Math.max(300, window.innerHeight || 640);
-    if (!this.useFallback2D && (this.glCanvas.width !== Math.floor(w * dpr) || this.glCanvas.height !== Math.floor(h * dpr))) {
-      this.glCanvas.width = Math.floor(w * dpr);
-      this.glCanvas.height = Math.floor(h * dpr);
+    const glScale = Math.max(1, dpr * this.quality);
+    if (!this.useFallback2D && (this.glCanvas.width !== Math.floor(w * glScale) || this.glCanvas.height !== Math.floor(h * glScale))) {
+      this.glCanvas.width = Math.floor(w * glScale);
+      this.glCanvas.height = Math.floor(h * glScale);
     }
     if (this.overlayCanvas.width !== Math.floor(w * dpr) || this.overlayCanvas.height !== Math.floor(h * dpr)) {
       this.overlayCanvas.width = Math.floor(w * dpr);
@@ -164,65 +330,135 @@ export class FengguizuiRenderer {
   bindAndDraw(mesh, modelMat, tint = [1, 1, 1]) {
     const { gl, loc } = this;
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
-    const stride = 9 * 4;
+    const stride = STRIDE * 4;
     gl.enableVertexAttribArray(loc.aPos);
     gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, stride, 0);
     gl.enableVertexAttribArray(loc.aNormal);
     gl.vertexAttribPointer(loc.aNormal, 3, gl.FLOAT, false, stride, 12);
     gl.enableVertexAttribArray(loc.aColor);
-    gl.vertexAttribPointer(loc.aColor, 3, gl.FLOAT, false, stride, 24);
+    gl.vertexAttribPointer(loc.aColor, 4, gl.FLOAT, false, stride, 24);
 
     gl.uniformMatrix4fv(loc.uModel, false, modelMat);
     gl.uniform3f(loc.uTint, tint[0], tint[1], tint[2]);
     gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
   }
 
+  // Draw a unit mesh (0..1 along y) stretched between two points of the rider's own space
+  drawLimb(mesh, p, q, tint) {
+    const y = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+    const l = Math.hypot(...y) || 1;
+    // z axis = x axis crossed with the limb, so knees and shoes keep facing forward
+    const zl = Math.hypot(y[1], y[2]) || 1;
+    const z = [0, -y[2] / zl, y[1] / zl];
+    const x = [(y[1] * z[2] - y[2] * z[1]) / l, (y[2] * z[0] - y[0] * z[2]) / l, (y[0] * z[1] - y[1] * z[0]) / l];
+    this.matLocal.set([...x, 0, ...y, 0, ...z, 0, ...p, 1]);
+    mat4Multiply(this.matPart, this.matBody, this.matLocal);
+    this.bindAndDraw(mesh, this.matPart, tint);
+  }
+
+  // Draw a mesh placed in the rider's space, spun around its x axis and scaled
+  drawPart(mesh, x, y, z, spin, scale, tint) {
+    const c = Math.cos(spin) * scale, s = Math.sin(spin) * scale;
+    this.matLocal.set([scale, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, x, y, z, 1]);
+    mat4Multiply(this.matPart, this.matBody, this.matLocal);
+    this.bindAndDraw(mesh, this.matPart, tint);
+  }
+
+  drawShadow(sample, lat, width, length) {
+    const { gl } = this;
+    // Pulled towards the side away from the sun and laid on the road
+    const x = sample.x + sample.rx * lat - 0.14, z = sample.z + sample.rz * lat - 0.1;
+    mat4FromBasis(this.matActor, x, sample.y + 0.05, z, sample.fx, sample.visualSlope, sample.fz, 0, 1);
+    for (let k = 0; k < 3; k++) { this.matActor[k] *= width; this.matActor[8 + k] *= length; }
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    this.bindAndDraw(this.actors.shadowMesh, this.matActor);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+
   drawCyclist(sample, lat, lean, pedalPhase, torsoMesh, opts = {}) {
     const wx = sample.x + sample.rx * lat;
     const wy = sample.y;
     const wz = sample.z + sample.rz * lat;
-    const standing = opts.sprinting || opts.turbo;
+    const A = this.actors;
+    const standing = (opts.sprinting || opts.turbo) && !opts.wasted;
     const sway = standing ? Math.sin(pedalPhase) * 0.14 : 0;
-    const totalRoll = lean + sway;
     const tint = opts.wasted ? [0.55, 0.25, 0.25] : (opts.turbo ? [1.18, 1.05, 0.88] : [1, 1, 1]);
+    this.drawShadow(sample, lat, opts.wasted ? 0.95 : 0.42, 1.0);
 
-    mat4FromBasis(this.matActor, wx, wy, wz, sample.fx, sample.visualSlope, sample.fz, totalRoll, 1.0);
-    this.bindAndDraw(this.actors.bikeMesh, this.matActor, tint);
+    mat4FromBasis(this.matBody, wx, wy, wz, sample.fx, sample.visualSlope, sample.fz, lean + sway, 1.0);
+    this.bindAndDraw(A.bikeMesh, this.matBody, tint);
+    const roll = opts.distance / 0.34;
+    this.drawPart(A.wheelMesh, 0, 0.34, -0.52, roll, 1, tint);
+    this.drawPart(A.wheelMesh, 0, 0.34, 0.54, roll, 1, tint);
 
-    const torsoLift = standing ? 0.09 : 0;
-    mat4FromBasis(this.matActor, wx, wy + torsoLift, wz, sample.fx, sample.visualSlope, sample.fz, lean * 0.82, 1.0);
-    this.bindAndDraw(torsoMesh, this.matActor, tint);
+    const lift = standing ? 0.10 : 0;
+    const shift = standing ? 0.12 : 0;
+    const crank = pedalPhase;
+    const feet = [-1, 1].map((side) => {
+      const ph = side === -1 ? crank : crank + Math.PI;
+      const axle = [side * 0.075, 0.30, -0.04];
+      const pedal = [side * 0.105, 0.30 + Math.cos(ph) * 0.17, -0.04 + Math.sin(ph) * 0.17];
+      this.drawLimb(A.crankMesh, axle, pedal, tint);
+      return pedal;
+    });
 
-    for (const side of [-1, 1]) {
-      const phase = side === -1 ? pedalPhase : pedalPhase + Math.PI;
-      let lx = side * 0.14;
-      let ly = 0.75 + Math.sin(phase) * 0.13 + torsoLift * 0.6;
-      let lz = -0.08 + Math.cos(phase) * 0.14;
-      let legRoll = lean;
+    // The body stays steadier than the bike when it rocks
+    mat4FromBasis(this.matBody, wx + sample.fx * shift, wy + lift, wz + sample.fz * shift, sample.fx, sample.visualSlope, sample.fz, lean * 0.9 + sway * 0.2, 1.0);
+    this.bindAndDraw(torsoMesh, this.matBody, tint);
 
+    feet.forEach((pedal, k) => {
+      const side = k ? 1 : -1;
+      const hip = [side * 0.085, 0.95, -0.19];
+      let ankle = [pedal[0], pedal[1] + 0.09 - lift, pedal[2] - 0.05 - shift];
       if (opts.kickTimer > 0 && side === opts.kickSide) {
-        const k = Math.sin((opts.kickTimer / 0.36) * Math.PI);
-        lx = side * (0.18 + k * 0.68);
-        ly = 0.86 + k * 0.16;
-        lz = 0.14;
-        legRoll = lean - side * k * 1.15;
+        const u = Math.sin((opts.kickTimer / 0.36) * Math.PI);
+        const aim = [side * 0.92, 0.92, 0.12];
+        ankle = ankle.map((v, m) => v + (aim[m] - v) * u);
       }
-
-      const lxWorld = wx + sample.rx * lx + sample.fx * lz;
-      const lyWorld = wy + ly + sample.visualSlope * lz;
-      const lzWorld = wz + sample.rz * lx + sample.fz * lz;
-      mat4FromBasis(this.matActor, lxWorld, lyWorld, lzWorld, sample.fx, sample.visualSlope, sample.fz, legRoll, 1.0);
-      this.bindAndDraw(this.actors.legMesh, this.matActor, tint);
-    }
+      // Two-bone IK: knee bends forward
+      const T = 0.44, S = 0.44;
+      const d = [0, 1, 2].map((m) => ankle[m] - hip[m]);
+      const len = Math.hypot(...d) || 1;
+      const reach = Math.min(len, T + S - 0.005);
+      const h = Math.sqrt(Math.max(0, T * T - reach * reach / 4));
+      const fwd = [0, -d[2], d[1]].map((v) => -v / (Math.hypot(d[1], d[2]) || 1));
+      const knee = [0, 1, 2].map((m) => hip[m] + d[m] * 0.5 + fwd[m] * h);
+      this.drawLimb(A.thighMesh, hip, knee, tint);
+      this.drawLimb(A.shinMesh, knee, ankle, tint);
+      this.drawPart(A.jointMesh, knee[0], knee[1], knee[2], 0, 0.056, tint);
+      this.drawPart(A.shoeMesh, ankle[0], ankle[1] - 0.06, ankle[2] + 0.02, 0.15, 1, tint);
+    });
 
     if (opts.turbo) {
-      const pulse = 0.75 + Math.sin(pedalPhase * 3.5) * 0.3;
-      const fxW = wx - sample.fx * 0.85;
-      const fyW = wy + 0.38 - sample.visualSlope * 0.85;
-      const fzW = wz - sample.fz * 0.85;
-      mat4FromBasis(this.matActor, fxW, fyW, fzW, sample.fx, sample.visualSlope, sample.fz, 0, pulse);
-      this.bindAndDraw(this.actors.bottleMesh, this.matActor, [2.2, 0.95, 0.25]);
+      for (let k = 0; k < 3; k++) {
+        const back = 0.95 + k * 0.35, pulse = (1.5 - k * 0.35) * (0.8 + Math.sin(pedalPhase * 3.5 + k * 2) * 0.25);
+        mat4FromBasis(this.matActor, wx - sample.fx * back, wy + 0.38 - sample.visualSlope * back, wz - sample.fz * back,
+          sample.fx, sample.visualSlope, sample.fz, 0, pulse);
+        this.bindAndDraw(A.bottleMesh, this.matActor, [6, 1.1 - k * 0.25, 0.25]);
+      }
     }
+  }
+
+  drawSky(state, fog, time) {
+    const { gl, sky, matView: v } = this;
+    const t = Math.tan(this.fov / 2), a = t * this.cssW / this.cssH;
+    gl.useProgram(sky.prog);
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindBuffer(gl.ARRAY_BUFFER, sky.buffer);
+    gl.enableVertexAttribArray(sky.aXY);
+    gl.vertexAttribPointer(sky.aXY, 2, gl.FLOAT, false, 0, 0);
+    gl.uniform3f(sky.uRight, v[0] * a, v[4] * a, v[8] * a);
+    gl.uniform3f(sky.uUp, v[1] * t, v[5] * t, v[9] * t);
+    gl.uniform3f(sky.uFwd, -v[2], -v[6], -v[10]);
+    gl.uniform3f(sky.uFogColor, fog[0], fog[1], fog[2]);
+    gl.uniform1f(sky.uTime, time);
+    const w = state.wind;
+    gl.uniform2f(sky.uWind, w ? -w.wx : -3, w ? -w.wz : 2);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.DEPTH_TEST);
   }
 
   updateCamera(state, pSample) {
@@ -272,6 +508,7 @@ export class FengguizuiRenderer {
     }
 
     const fov = (p.turboTimer > 0 ? 68 : 60) * (Math.PI / 180);
+    this.fov = fov;
     mat4Perspective(this.matProj, fov, this.cssW / this.cssH, 0.4, 1600.0);
     mat4LookAt(this.matView, this.camEye, this.camTarget, [0, 1, 0]);
     mat4Multiply(this.matVP, this.matProj, this.matView);
@@ -297,7 +534,7 @@ export class FengguizuiRenderer {
     let fogR = 0.56 + mist * 0.22;
     let fogG = 0.73 + mist * 0.10;
     let fogB = 0.88 - mist * 0.03;
-    let fogNear = 0.0068 + mist * 0.0055, fogFar = 0.0011 + mist * 0.0009;
+    let fogNear = 0.0058 + mist * 0.0032, fogFar = 0.0011 + mist * 0.0009;
     if (route.fog) {
       [fogR, fogG, fogB] = [1, 2, 3].map((c) => lerpKeys(route.fog, pSample.t, c));
       fogNear = route.fogDensity;
@@ -310,7 +547,10 @@ export class FengguizuiRenderer {
     gl.disable(gl.CULL_FACE);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
+    const time = (performance.now() / 1000) % 3600;
+    this.drawSky(state, [fogR, fogG, fogB], time);
     gl.useProgram(this.prog);
+    gl.uniform1f(loc.uTime, time);
     gl.uniformMatrix4fv(loc.uVP, false, this.matVP);
     gl.uniform3f(loc.uCamPos, this.camEye[0], this.camEye[1], this.camEye[2]);
     gl.uniform3f(loc.uFogColor, fogR, fogG, fogB);
@@ -321,6 +561,9 @@ export class FengguizuiRenderer {
       // The horizon travels with the rider and never hides the world in front of it
       mat4FromBasis(this.matActor, pSample.x, pSample.y, pSample.z, 0, 0, 1, 0, 1);
       this.matActor[0] = 1;
+      gl.uniform1f(loc.uFogDensity, fogNear);
+      this.bindAndDraw(this.backdropMesh.plain, this.matActor);
+      gl.uniform1f(loc.uFogDensity, fogFar);
       this.bindAndDraw(this.backdropMesh, this.matActor);
       gl.clear(gl.DEPTH_BUFFER_BIT);
     } else {
@@ -332,6 +575,14 @@ export class FengguizuiRenderer {
     // Landmarks get thinner haze so the big bridges and towers show up early
     gl.uniform1f(loc.uFogDensity, fogNear * 0.55);
     for (const m of this.world.landmarks) if (near(m, 3 / fogNear)) this.bindAndDraw(m, this.matIdentity);
+    if (this.world.decalMesh) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      this.bindAndDraw(this.world.decalMesh, this.matIdentity);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
     for (const t of this.world.turbines) {
       if (Math.hypot(t.x - pSample.x, t.z - pSample.z) > 800) continue;
       const w = state.wind || { wx: 0, wz: 1, speed: 6 };
@@ -346,6 +597,7 @@ export class FengguizuiRenderer {
         turbo: p.turboTimer > 0,
         kickTimer: p.kickTimer,
         kickSide: p.kickSide,
+        distance: p.s,
         wasted: p.wastedTimer > 0
       });
     }
@@ -355,7 +607,8 @@ export class FengguizuiRenderer {
       const rs = sampleTrack(track, r.s);
       const torso = this.actors.rivalTorsos[r.torsoIdx % this.actors.rivalTorsos.length];
       this.drawCyclist(rs, r.lat, r.koTimer > 0 ? 1.35 : r.lean, r.pedalPhase, torso, {
-        wasted: r.koTimer > 0
+        wasted: r.koTimer > 0,
+        distance: r.s
       });
     }
 
@@ -365,6 +618,7 @@ export class FengguizuiRenderer {
       const wy = scSample.y;
       const wz = scSample.z + scSample.rz * sc.lat;
       const dirSign = sc.oncoming ? -1 : 1;
+      this.drawShadow(scSample, sc.lat, 0.6, 1.25);
       mat4FromBasis(
         this.matActor,
         wx, wy, wz,
@@ -385,7 +639,7 @@ export class FengguizuiRenderer {
       const wx = cs.x + cs.rx * c.lat;
       const wy = cs.y + 0.15 + Math.sin(state.elapsed * 3.5 + c.s) * 0.14;
       const wz = cs.z + cs.rz * c.lat;
-      mat4FromBasis(this.matActor, wx, wy, wz, Math.sin(spin), 0, -Math.cos(spin), 0, 0.85);
+      mat4FromBasis(this.matActor, wx, wy, wz, Math.sin(spin), 0, -Math.cos(spin), 0, 1.15);
       const tint = c.kind === 'turbo' ? [1.25, 0.75, 0.25] : (c.kind === 'bottle' ? [0.45, 0.95, 1.3] : [0.45, 1.25, 0.65]);
       this.bindAndDraw(this.actors.crateMesh, this.matActor, tint);
     }
@@ -405,8 +659,8 @@ export class FengguizuiRenderer {
     }
 
     for (const sp of state.sparks) {
-      mat4FromBasis(this.matActor, sp.x, sp.y, sp.z, 0, 0, -1, 0, 0.36);
-      this.bindAndDraw(this.actors.bottleMesh, this.matActor, sp.color.map((v) => v * 1.6));
+      mat4FromBasis(this.matActor, sp.x, sp.y, sp.z, sp.vx, sp.vy, sp.vz, 0, 0.5);
+      this.bindAndDraw(this.actors.bottleMesh, this.matActor, sp.color.map((v, k) => v * [7, 2, 1.6][k]));
     }
 
     this.render2DOverlay(state, pSample, true);
@@ -509,7 +763,9 @@ export class FengguizuiRenderer {
     }
 
     ctx.textAlign = 'center';
-    for (const r of state.rivals) {
+    // Nearest riders get a name tag; farther tags that would overlap are dropped
+    const taken = [];
+    for (const r of [...state.rivals].sort((a, b) => Math.abs(a.s - p.s) - Math.abs(b.s - p.s))) {
       const dist = Math.abs(r.s - p.s);
       if (dist > 48) continue;
       const rs = sampleTrack(track, r.s);
@@ -522,8 +778,12 @@ export class FengguizuiRenderer {
 
       ctx.font = '600 12px system-ui, -apple-system, sans-serif';
       const tw = ctx.measureText(label).width + 14;
+      if (taken.some((t) => Math.abs(t.x - scr.x) < (t.w + tw) / 2 && Math.abs(t.y - scr.y) < 42)) continue;
+      taken.push({ x: scr.x, y: scr.y, w: tw });
       ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
-      ctx.fillRect(scr.x - tw * 0.5, scr.y - 18, tw, 20);
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(scr.x - tw * 0.5, scr.y - 18, tw, 20, 10); else ctx.rect(scr.x - tw * 0.5, scr.y - 18, tw, 20);
+      ctx.fill();
       ctx.fillStyle = r.koTimer > 0 ? '#facc15' : '#e2e8f0';
       ctx.fillText(label, scr.x, scr.y - 4);
 
