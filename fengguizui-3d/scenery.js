@@ -1,59 +1,74 @@
 // Scenery for the catalogue routes: roadside zones, landmarks and a backdrop that travels with the rider.
 // The world is split into chunks so phones only draw what is near.
-import { MeshBuilder } from './engine3d.js';
+import { MeshBuilder, MAT, STRIDE, addMountainRange } from './engine3d.js';
 import {
   addTree, addTreeFern, addBroadleaf, addBambooClump, addSilverGrass, addBuffalo, hash01
 } from './world3d.js';
 
 const CHUNK = 32;
-const CONCRETE = [0.66, 0.67, 0.68];
+const CONCRETE = [0.66, 0.67, 0.68, MAT.CONCRETE];
 const DARK = [0.36, 0.38, 0.41];
-const WHITE = [0.94, 0.95, 0.96];
-const WATER = [0.30, 0.47, 0.56];
-const SEA = [0.16, 0.42, 0.58];
-const GRASS = [0.34, 0.52, 0.26];
+const WHITE = [0.94, 0.95, 0.96, 0];
+const WATER = [0.20, 0.38, 0.42, MAT.WATER];
+const SEA = [0.07, 0.32, 0.46, MAT.WATER];
+const GRASS = [0.36, 0.47, 0.25];
 const FOREST = [0.15, 0.36, 0.19];
 
-// Straight beam between two points, for cables, arches and blades
+// Round beam between two points, for cables, arches and blades. Thin ones need fewer sides.
 function beam(mb, p, q, w, c) {
-  const dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2];
-  const h = Math.hypot(dx, dz);
-  const len = Math.hypot(h, dy) || 1;
-  const a = h > 0.01 ? [-dz / h * w / 2, 0, dx / h * w / 2] : [w / 2, 0, 0];
-  const b = h > 0.01 ? [-dx / h * dy / len * w / 2, h / len * w / 2, -dz / h * dy / len * w / 2] : [0, 0, w / 2];
-  const corner = (o, s, t) => [o[0] + a[0] * s + b[0] * t, o[1] + a[1] * s + b[1] * t, o[2] + a[2] * s + b[2] * t];
-  const ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-  for (let k = 0; k < 4; k++) {
-    const [s0, t0] = ring[k], [s1, t1] = ring[(k + 1) % 4];
-    mb.addQuad(corner(p, s0, t0), corner(p, s1, t1), corner(q, s1, t1), corner(q, s0, t0), c);
-  }
+  mb.addTube(p, q, w / 2, w / 2, c, w < 0.5 ? 4 : 9);
 }
 
 // Drawing frame at a track node: lat = metres to the right, up, fwd = metres ahead
 function frame(mb, n) {
   const at = (lat, up = 0, fwd = 0) => [n.x + n.rx * lat + n.fx * fwd, n.y + up, n.z + n.rz * lat + n.fz * fwd];
-  return {
+  const f = {
     n, at, mb,
+    // Shadow a bridge drops on the path
+    shade(fwd, len) {
+      const c = (v) => [v, 0, 0, MAT.SHADOW], up = [0, 1, 0];
+      const v = (a, z, k) => f.decals.vert([...at(a, 0.045, z)], up, c(k));
+      for (const [z0, z1, k0, k1] of [[fwd - len / 2 - 2, fwd - len / 2, 0, 0.42], [fwd - len / 2, fwd + len / 2, 0.42, 0.42], [fwd + len / 2, fwd + len / 2 + 2, 0.42, 0]]) {
+        v(-f.hw - 1, z0, k0); v(f.hw + 1, z0, k0); v(f.hw + 1, z1, k1);
+        v(-f.hw - 1, z0, k0); v(f.hw + 1, z1, k1); v(-f.hw - 1, z1, k1);
+      }
+    },
     box(lat, up, fwd, sx, sy, sz, c, yaw = 0) {
       const p = at(lat, up, fwd);
       mb.addBox(p[0], p[1], p[2], sx, sy, sz, c, n.heading + yaw);
     },
-    beam(a, b, w, c) { beam(mb, at(...a), at(...b), w, c); },
+    beam(a, b, w, c, caps) { if (caps) mb.addTube(at(...a), at(...b), w / 2, w / 2, c, 9, true); else beam(mb, at(...a), at(...b), w, c); },
     cyl(lat, up, fwd, rt, rb, h, seg, c) { const p = at(lat, up, fwd); mb.addCylinder(p[0], p[1], p[2], rt, rb, h, seg, c); },
     cone(lat, up, fwd, r, h, seg, c) { const p = at(lat, up, fwd); mb.addCone(p[0], p[1], p[2], r, h, seg, c); }
   };
+  return f;
 }
 
+// Windows, floor lines and balconies are painted by the facade material
 function building(f, lat, base, fwd, w, h, d, seed) {
-  const tones = [[0.72, 0.68, 0.62], [0.62, 0.64, 0.68], [0.76, 0.72, 0.68], [0.56, 0.50, 0.46], [0.70, 0.74, 0.76]];
-  const c = tones[Math.floor(hash01(seed + 3) * 5)];
+  const tones = [[0.80, 0.74, 0.66], [0.68, 0.71, 0.75], [0.84, 0.79, 0.73], [0.66, 0.55, 0.48], [0.76, 0.80, 0.81], [0.78, 0.66, 0.58]];
+  const t = tones[Math.floor(hash01(seed + 3) * tones.length)];
+  const c = [...t, MAT.FACADE], trim = t.map((v) => v * 0.82);
+  const split = hash01(seed + 12);
   f.box(lat, base + h / 2, fwd, w, h, d, c);
-  const glass = [0.28, 0.36, 0.44];
-  for (let y = 3; y < h - 1; y += 4) f.box(lat, base + y, fwd, w + 0.16, 1.3, d + 0.16, glass);
-  // Rooftop water tank, very Taiwan
-  if (hash01(seed + 8) > 0.45) f.box(lat, base + h + 0.9, fwd, 1.8, 1.8, 1.8, [0.80, 0.83, 0.86]);
-  else f.box(lat, base + h + 0.7, fwd, w * 0.6, 1.4, d * 0.5, [0.45, 0.62, 0.55]);
+  f.box(lat, base + h + 0.2, fwd, w + 0.5, 0.7, d + 0.5, trim);
+  f.box(lat, base + 3.4, fwd, w + 0.7, 0.35, d + 0.7, trim);
+  // Every block gets its own massing: a stepped top, a stair tower or a side wing
+  if (split < 0.35) {
+    f.box(lat, base + h + 2.6, fwd, w * 0.62, 4.6, d * 0.62, c);
+    f.box(lat, base + h + 5, fwd, w * 0.68, 0.4, d * 0.68, trim);
+  } else if (split < 0.7) {
+    f.box(lat + w * 0.28, base + h * 0.5 + 1.8, fwd - d * 0.32, w * 0.5, h + 3.6, d * 0.45, c);
+  } else {
+    f.box(lat, base + h * 0.34, fwd + d * 0.5, w * 0.8, h * 0.68, d * 0.5, c);
+  }
+  // Stainless water towers, very Taiwan
+  const steel = [0.80, 0.84, 0.88, MAT.GLOSS];
+  for (let k = 0; k < 2; k++) f.cyl(lat - w * 0.3 + k * 2.1, base + h + 0.5, fwd + d * 0.28, 0.8, 0.8, 2, 10, steel);
 }
+
+// Hills squeezed between two stretches of road stay low instead of ending in a cliff
+const hillTop = (r) => 10 + r * 0.14 + Math.max(0, r - 18) * 0.6;
 
 // ---- Roadside zones -----------------------------------------------------------------------------
 function paveRoad(mb, track, i) {
@@ -63,14 +78,12 @@ function paveRoad(mb, track, i) {
   const strip = (a, b, dy, c) => mb.addQuad(pt(n0, a, dy), pt(n0, b, dy), pt(n1, b, dy), pt(n1, a, dy), c);
   const style = track.route.roadStyle;
   const deck = zoneAt(track, n0.km).left === 'deck';
-  const tone = i % 2 ? 0.012 : 0;
-  const base = style === 'bikeway' ? [0.30, 0.31, 0.33] : [0.19, 0.21, 0.24];
-  strip(-hw, hw, 0, base.map((v) => v + tone));
+  strip(-hw, hw, 0, style === 'bikeway' ? [0.30, 0.31, 0.33, MAT.ASPHALT] : [0.19, 0.21, 0.24, MAT.ASPHALT]);
   strip(-hw - 1.2, -hw, -0.04, deck ? CONCRETE : [0.36, 0.40, 0.32]);
   strip(hw, hw + 1.2, -0.04, deck ? CONCRETE : [0.36, 0.40, 0.32]);
   strip(-hw + 0.2, -hw + 0.36, 0.02, WHITE);
   strip(hw - 0.36, hw - 0.2, 0.02, WHITE);
-  const yellow = [0.95, 0.75, 0.12];
+  const yellow = [0.95, 0.75, 0.12, 0];
   if (style === 'mountain') {
     strip(-0.16, -0.05, 0.022, yellow);
     strip(0.05, 0.16, 0.022, yellow);
@@ -103,13 +116,13 @@ const ZONES = {
     const wall = i % 20 < 12;
     const r = reach(46);
     if (wall) {
-      strip(hw + 0.9, 0, hw + 1.4, 3, [0.46, 0.48, 0.50]);
-      strip(hw + 1.4, 3, hw + 1.9, 3, [0.35, 0.37, 0.39]);
+      strip(hw + 0.9, 0, hw + 1.4, 3, [0.52, 0.53, 0.53, MAT.CONCRETE]);
+      strip(hw + 1.4, 3, hw + 1.9, 3, CONCRETE);
     }
     strip(hw + 1.2, wall ? 3 : 0, r * 0.5, 9 + r * 0.12, [0.20, 0.42, 0.22]);
-    strip(r * 0.5, 9 + r * 0.12, r, 14 + r * 0.45, FOREST);
+    strip(r * 0.5, 9 + r * 0.12, r, hillTop(r), FOREST);
     if (i % 3 === 0) tree(mb, f, c.sgn * (hw + 3.2 + rnd * 3), wall ? 4 : 1.5, 0.9 + rnd * 0.7, i);
-    if (i % 4 === 1 && r > 26) tree(mb, f, c.sgn * r * (0.5 + rnd * 0.35), 8.5 + r * 0.12 + rnd * 0.7 * (5 + r * 0.33), 1.5 + rnd, i + 9);
+    if (i % 4 === 1 && r > 26) tree(mb, f, c.sgn * r * (0.5 + rnd * 0.35), 8.5 + r * 0.12 + rnd * 0.7 * (hillTop(r) - 9 - r * 0.12), 1.5 + rnd, i + 9);
   },
   valley(c) {
     const { i, hw, f, strip, reach, rnd, mb } = c;
@@ -145,10 +158,10 @@ const ZONES = {
   volcano(c) {
     const { i, hw, f, strip, reach, rnd } = c;
     const r = reach(46);
-    strip(hw + 1.2, -0.05, r * 0.45, 7, i % 3 ? [0.66, 0.62, 0.50] : [0.60, 0.57, 0.46]);
-    strip(r * 0.45, 7, r, 26, i % 4 ? [0.56, 0.52, 0.42] : [0.74, 0.70, 0.38]);
-    if (i % 3 === 0) f.box(c.sgn * (hw + 4 + rnd * 6), 1.5 + rnd * 2, 0, 1.5 + rnd * 2, 1.2 + rnd, 1.6, [0.58, 0.55, 0.47], rnd * 3);
-    if (i % 5 === 0) f.box(c.sgn * (hw + 7 + rnd * 4), 3.2, 1, 1.6, 0.5, 1.4, [0.92, 0.84, 0.25], rnd);
+    strip(hw + 1.2, -0.05, r * 0.45, 7, [0.64, 0.60, 0.48]);
+    strip(r * 0.45, 7, r, 26, [0.58, 0.54, 0.43]);
+    if (i % 3 === 0) rock(f, c.sgn * (hw + 4 + rnd * 6), 1.4 + rnd * 2, 0, 1 + rnd * 1.1, [0.60, 0.57, 0.50]);
+    if (i % 5 === 0) rock(f, c.sgn * (hw + 7 + rnd * 4), 3, 1, 0.9, [0.92, 0.84, 0.30]);
   },
   city(c) {
     const { i, hw, f, strip, rnd } = c;
@@ -165,12 +178,12 @@ const ZONES = {
   levee(c) {
     const { i, hw, f, strip, rnd } = c;
     strip(hw + 1.2, -0.05, hw + 7, 0.1, GRASS);
-    strip(hw + 7, 0.1, hw + 11, 5.5, i % 2 ? [0.60, 0.61, 0.60] : [0.56, 0.57, 0.56]);
-    strip(hw + 11, 5.5, hw + 16, 5.5, [0.50, 0.52, 0.50]);
+    strip(hw + 7, 0.1, hw + 11, 5.5, [0.62, 0.63, 0.61, MAT.CONCRETE]);
+    strip(hw + 11, 5.5, hw + 16, 5.5, CONCRETE);
     strip(hw + 16, 5.5, 80, 0, [0.45, 0.47, 0.45]);
     // Painted mural panels like the Sanchong riverside
     if (i % 9 < 2) {
-      const col = [[0.95, 0.60, 0.25], [0.30, 0.65, 0.80], [0.90, 0.80, 0.35], [0.55, 0.75, 0.45]][Math.floor(i / 9) % 4];
+      const col = [[0.90, 0.58, 0.30, MAT.CONCRETE], [0.35, 0.62, 0.74, MAT.CONCRETE], [0.86, 0.77, 0.42, MAT.CONCRETE], [0.55, 0.72, 0.48, MAT.CONCRETE]][Math.floor(i / 9) % 4];
       strip(hw + 7.9, 1.45, hw + 9.9, 4.15, col, 0.06);
     }
     if (i % 4 === 0) building(f, c.sgn * (hw + 25 + rnd * 4), 0, 0, 12, 18 + rnd * 20, 13, i);
@@ -184,7 +197,7 @@ const ZONES = {
     const far = 190;
     strip(hw + 1.2, -0.05, hw + 9, -0.4, [0.38, 0.55, 0.28]);
     strip(hw + 9, -0.4, hw + 13, -2.2, [0.52, 0.50, 0.44]);
-    strip(hw + 13, -2.2, far, -2.2, i % 2 ? WATER : [0.32, 0.49, 0.58]);
+    strip(hw + 13, -2.2, far, -2.2, WATER);
     strip(far, -2.2, far + 4, 2.5, CONCRETE);
     strip(far + 4, 2.5, far + 70, 2.5, [0.40, 0.44, 0.40]);
     if (i % 3 === 0) building(f, c.sgn * (far + 16 + rnd * 8), 2, 0, 13, 20 + rnd * 42, 12, i + 200);
@@ -194,11 +207,11 @@ const ZONES = {
   // Erchong Floodway park: lawns, ponds, courts and the opposite levee
   wetland(c) {
     const { i, hw, f, strip, rnd, mb } = c;
-    strip(hw + 1.2, -0.05, 150, -0.6, i % 2 ? GRASS : [0.36, 0.55, 0.28]);
+    strip(hw + 1.2, -0.05, 150, -0.6, GRASS);
     const b = Math.floor(i / 14), kind = Math.floor(hash01(b + 5) * 3), k = i % 14;
     if (kind === 0 && k > 1 && k < 12) strip(hw + 12 + Math.abs(k - 7) * 2, -0.06, 88 - Math.abs(k - 7) * 5, -0.3, WATER, 0.12);
     if (kind === 1 && k > 2 && k < 9) {
-      strip(hw + 14, -0.1, hw + 36, -0.14, k % 2 ? [0.24, 0.48, 0.62] : [0.25, 0.50, 0.64], 0.14);
+      strip(hw + 14, -0.1, hw + 36, -0.14, [0.24, 0.48, 0.62, MAT.ASPHALT], 0.14);
       if (k === 3 || k === 8) { f.box(c.sgn * (hw + 25), 1.5, 0, 0.2, 3.2, 0.2, DARK); f.box(c.sgn * (hw + 25), 3.2, 0, 1.8, 1.1, 0.1, WHITE); }
     }
     if (i % 3 === 0) { const p = f.at(c.sgn * (hw + 3 + rnd * 7), -0.15); addSilverGrass(mb, p[0], p[1], p[2], 0.8 + rnd * 0.5); }
@@ -210,13 +223,14 @@ const ZONES = {
   sea(c) {
     const { i, hw, f, strip, rnd } = c;
     strip(hw + 1.2, -0.05, hw + 8, -2.0, [0.70, 0.64, 0.50]);
-    strip(hw + 8, -2.0, hw + 15, -2.9, i % 2 ? [0.62, 0.72, 0.72] : [0.80, 0.87, 0.88]);
+    strip(hw + 8, -2.0, hw + 15, -2.9, [0.78, 0.84, 0.83]);
     strip(hw + 15, -3, 560, -3, SEA, 0, track => track.seaY);
     if (i % 2 === 0) { // whitecaps
       const a = 30 + rnd * 150;
-      f.box(c.sgn * a, -2.85, 0, 1.0 + rnd, 0.16, 7 + rnd * 6, [0.86, 0.92, 0.94], 0.5);
+      const p = f.at(c.sgn * a, 0);
+      c.mb.addEllipsoid(p[0], c.track.seaY + 0.02, p[2], 0.8 + rnd, 0.14, 4 + rnd * 4, [0.86, 0.92, 0.94], 7, 4);
     }
-    if (i % 2 === 0) f.cone(c.sgn * (hw + 8.6 + rnd * 2), -2.6, 0, 1.0, 1.7, 4, [0.56, 0.57, 0.56]); // tetrapods
+    if (i % 2 === 0) tetrapod(f, c.sgn * (hw + 8.6 + rnd * 2), -2, rnd * 6);
     guard(c);
   },
   hills(c) {
@@ -247,7 +261,7 @@ const ZONES = {
     const { i, hw, f, strip } = c;
     strip(hw + 1.2, -0.05, hw + 5, -0.8, [0.50, 0.50, 0.38]);
     const dyke = i % 10 === 0;
-    strip(hw + 5, -0.8, 300, -1.5, dyke ? [0.55, 0.50, 0.38] : [0.36, 0.52, 0.56]);
+    strip(hw + 5, -0.8, 300, -1.5, dyke ? [0.55, 0.50, 0.38] : [0.26, 0.42, 0.44, MAT.WATER]);
     if (i % 10 === 5) for (const a of [18, 36, 60]) { // paddle aerators
       f.box(c.sgn * a, -0.6, 0, 2.6, 0.35, 0.6, [0.15, 0.35, 0.75]);
       f.box(c.sgn * a, -0.35, 1.2, 2.2, 0.4, 1.4, WHITE);
@@ -257,15 +271,15 @@ const ZONES = {
   salt(c) {
     const { i, hw, f, strip, rnd } = c;
     strip(hw + 1.2, -0.05, hw + 5, -0.7, [0.52, 0.50, 0.42]);
-    strip(hw + 5, -0.7, 300, -1.5, i % 5 === 0 ? [0.60, 0.54, 0.46] : (i % 2 ? [0.62, 0.74, 0.80] : [0.66, 0.77, 0.82]));
-    if (i % 2 === 0) f.cone(c.sgn * (hw + 8 + rnd * 26), -0.9, 0, 1.5, 1.5, 7, WHITE);
+    strip(hw + 5, -0.7, 300, -1.5, i % 5 === 0 ? [0.60, 0.54, 0.46] : [0.50, 0.62, 0.68, MAT.WATER]);
+    if (i % 2 === 0) f.cone(c.sgn * (hw + 8 + rnd * 26), -0.9, 0, 1.5, 1.5, 12, WHITE);
   },
   // Long bridge over water
   deck(c) {
     const { i, hw, f, strip } = c;
     strip(hw + 1.2, -0.05, hw + 1.25, -1.6, CONCRETE);
-    strip(hw + 1.2, -1.0, hw + 1.3, 0.95, i % 2 ? CONCRETE : [0.60, 0.61, 0.62]);
-    strip(hw + 1.25, -3, 560, -3, [0.34, 0.46, 0.50], 0, track => track.seaY);
+    strip(hw + 1.2, -1.0, hw + 1.3, 0.95, CONCRETE);
+    strip(hw + 1.25, -3, 560, -3, [0.18, 0.36, 0.42, MAT.WATER], 0, track => track.seaY);
     if (i % 10 === 0) lamp(f, c.sgn * (hw + 1), c.sgn);
   }
 };
@@ -279,13 +293,30 @@ function tree(mb, f, lat, up, s, seed) {
 function guard(c) {
   const { i, hw, f, n0, n1, sgn, mb } = c;
   const pt = (n, dy) => [n.x + n.rx * sgn * (hw + 0.7), n.y + dy, n.z + n.rz * sgn * (hw + 0.7)];
-  mb.addQuad(pt(n0, 0.45), pt(n1, 0.45), pt(n1, 0.78), pt(n0, 0.78), [0.74, 0.77, 0.81]);
+  mb.addQuad(pt(n0, 0.45), pt(n1, 0.45), pt(n1, 0.78), pt(n0, 0.78), [0.74, 0.77, 0.81, MAT.GLOSS]);
   if (i % 2 === 0) f.box(sgn * (hw + 0.75), 0.35, 0, 0.14, 0.85, 0.14, [0.45, 0.48, 0.52]);
 }
 
 function lamp(f, lat, sgn) {
-  f.box(lat, 3.5, 0, 0.16, 7, 0.16, [0.55, 0.58, 0.62]);
-  f.box(lat - sgn * 1.1, 7, 0, 2.3, 0.14, 0.3, [0.85, 0.87, 0.85]);
+  const grey = [0.62, 0.65, 0.68, MAT.GLOSS];
+  f.beam([lat, -0.3, 0], [lat, 6.2, 0], 0.15, grey);
+  f.beam([lat, 6.2, 0], [lat - sgn * 0.5, 7, 0], 0.12, grey);
+  f.beam([lat - sgn * 0.5, 7, 0], [lat - sgn * 2.2, 7.25, 0], 0.11, grey);
+  const p = f.at(lat - sgn * 2.3, 7.2);
+  f.mb.addEllipsoid(p[0], p[1], p[2], 0.42, 0.1, 0.42, [0.95, 0.95, 0.90], 8, 4);
+}
+
+function rock(f, lat, up, fwd, s, c) {
+  const p = f.at(lat, up, fwd);
+  f.mb.addEllipsoid(p[0], p[1], p[2], s * 1.2, s * 0.8, s, [...c, MAT.CONCRETE], 7, 5, 0.45, 0.4);
+}
+
+function tetrapod(f, lat, up, turn) {
+  const c = [0.60, 0.61, 0.60, MAT.CONCRETE], o = f.at(lat, up);
+  for (const [x, y, z] of [[0, 1.1, 0], [1, -0.4, 0], [-0.5, -0.4, 0.87], [-0.5, -0.4, -0.87]]) {
+    const ca = Math.cos(turn), sa = Math.sin(turn);
+    f.mb.addTube(o, [o[0] + x * ca - z * sa, o[1] + y, o[2] + x * sa + z * ca], 0.34, 0.22, c, 7);
+  }
 }
 
 function zoneAt(track, km) {
@@ -318,18 +349,18 @@ function crossBridge(f, o, L = -212, R = 62) {
   deckAt(o.h, o.w);
   const piers = [-190, -155, -120, -85, -50, -15, 17, 50].filter((a) => a > L && a < R);
   for (const a of piers) {
-    f.box(a, o.h / 2 - 2.2, 0, 2.2, o.h + 1.5, o.w * 0.5, CONCRETE);
+    for (const s of [-1, 1]) f.cyl(a, -3, s * o.w * 0.22, 1.1, 1.25, o.h + 1.2, 12, CONCRETE);
     f.box(a, o.h - 1.9, 0, 3, 1.2, o.w * 0.85, CONCRETE);
   }
   if (o.upper) {
     deckAt(o.upper, o.w * 0.55);
     for (const a of piers) f.box(a + 8, o.upper / 2 - 1, o.w * 0.62, 2, o.upper, 2, CONCRETE);
   }
-  const colors = [[0.85, 0.2, 0.2], [0.95, 0.95, 0.95], [0.95, 0.75, 0.1], [0.2, 0.35, 0.6], [0.15, 0.16, 0.18]];
+  const colors = [[0.80, 0.16, 0.16], [0.93, 0.94, 0.95], [0.95, 0.72, 0.1], [0.18, 0.32, 0.58], [0.13, 0.14, 0.16]].map((c) => [...c, MAT.GLOSS]);
   if (o.cars) for (let k = 0; k < 16; k++) {
     const a = L + 12 + hash01(k + f.n.s) * (len - 24), lane = (k % 4 - 1.5) * o.w * 0.2;
-    f.box(a, o.h + 1.4, lane, 4.2, 1.3, 1.8, colors[k % 5]);
-    f.box(a, o.h + 2.2, lane, 2.2, 0.7, 1.6, [0.2, 0.25, 0.3]);
+    f.beam([a - 1.5, o.h + 1.35, lane], [a + 1.5, o.h + 1.35, lane], 1.5, colors[k % 5], true);
+    f.beam([a - 0.9, o.h + 1.95, lane], [a + 0.7, o.h + 1.95, lane], 1.2, [0.14, 0.18, 0.22, MAT.GLOSS], true);
   }
   if (o.train) for (let k = 0; k < 4; k++) {
     f.box(-60 + k * 15, o.h + 2.5, 0, 14.4, 3.2, 3, k % 2 ? [0.45, 0.25, 0.62] : [0.50, 0.28, 0.68]);
@@ -338,13 +369,18 @@ function crossBridge(f, o, L = -212, R = 62) {
   if (o.scooters) {
     // The rush-hour scooter waterfall pouring down the Sanchong ramp
     const ramp = (a) => Math.max(0, (a - 12)) / 46 * 6.5;
-    f.beam([12, o.h + 0.6, -o.w / 2 - 3.2], [60, o.h - 6, -o.w / 2 - 3.2], 5, [0.32, 0.34, 0.37]);
-    f.box((L + 12) / 2, o.h, -o.w / 2 - 3.2, 12 - L, 1.2, 5.4, [0.32, 0.34, 0.37]);
+    for (let k = 0; k < 24; k++) { // ramp deck
+      const a = 13 + k * 2;
+      f.box(a, o.h - ramp(a), -o.w / 2 - 3.2, 2.1, 1.3, 5.4, [0.42, 0.44, 0.47, MAT.CONCRETE]);
+    }
+    f.box((L + 12) / 2, o.h, -o.w / 2 - 3.2, 12 - L, 1.3, 5.4, [0.42, 0.44, 0.47, MAT.CONCRETE]);
     for (let k = 0; k < 90; k++) {
       const a = -70 + k * 1.42, z = -o.w / 2 - 3.2 + (hash01(k) - 0.5) * 4.2;
-      const y = o.h + (a > 12 ? 3.3 - ramp(a) : 1.2);
-      f.box(a, y, z, 1.5, 0.8, 0.5, colors[k % 5]);
-      f.box(a, y + 0.9, z, 0.5, 0.9, 0.5, colors[(k + 2) % 5]);
+      const y = o.h + 1.05 - ramp(a);
+      f.beam([a - 0.45, y, z], [a + 0.45, y + 0.05, z], 0.38, colors[k % 5], true);
+      f.beam([a, y + 0.4, z], [a, y + 1, z], 0.45, colors[(k + 2) % 5]);
+      const p = f.at(a, y + 1.3, z);
+      f.mb.addEllipsoid(p[0], p[1], p[2], 0.24, 0.24, 0.24, colors[(k + 1) % 5], 6, 4);
     }
   }
   if (o.sign) { // flea-market stalls under the bridge
@@ -361,6 +397,7 @@ function crossBridge(f, o, L = -212, R = 62) {
     f.cyl(f.hw + 5, 1.9, -12.8, 0.9, 1.2, 1.5, 10, [0.98, 0.82, 0.15]);
     f.box(f.hw + 5, 2.6, -14.1, 0.9, 0.3, 0.8, [0.95, 0.45, 0.1]);
   }
+  f.shade(-3, o.w + 1.5);
   // Green overhead name plate across the path
   f.box(0, o.h - 0.1, -o.w / 2 - 0.35, 7.5, 1.5, 0.2, [0.05, 0.42, 0.28]);
 }
@@ -444,7 +481,8 @@ const LANDMARKS = {
     f.cyl(s, -0.5, 0, 5, 6.2, 2.2, 20, [0.30, 0.55, 0.25]);
     for (let k = 0; k < 12; k++) {
       const a = k / 12 * Math.PI * 2;
-      f.box(s + Math.cos(a) * 4, 2, Math.sin(a) * 4, 1, 0.7, 1, k % 3 ? [0.95, 0.45, 0.6] : [0.98, 0.85, 0.2]);
+      const p = f.at(s + Math.cos(a) * 4, 1.9, Math.sin(a) * 4);
+      f.mb.addEllipsoid(p[0], p[1], p[2], 0.85, 0.5, 0.85, k % 3 ? [0.95, 0.45, 0.6, MAT.LEAF] : [0.98, 0.85, 0.2, MAT.LEAF], 8, 5, 0.3);
     }
     f.beam([s, 2.1, 0], [s + 2.8, 2.1, 1.5], 0.3, WHITE);
     f.beam([s, 2.1, 0], [s - 0.6, 2.1, -3.4], 0.25, WHITE);
@@ -454,7 +492,8 @@ const LANDMARKS = {
       const a = -(f.hw + 2.5 + hash01(k) * 13), z = (hash01(k + 99) - 0.5) * 46;
       const y = 0.3 + (-a - f.hw) * 0.36;
       f.cone(a, y - 0.2, z, 0.5, 0.6, 5, [0.22, 0.50, 0.24]);
-      f.box(a, y + 0.7, z, 0.3, 0.45, 0.3, WHITE);
+      const p = f.at(a, y + 0.4, z);
+      f.mb.addCylinder(p[0], p[1], p[2], 0.2, 0.03, 0.5, 7, WHITE);
     }
   },
   xiaoyoukeng(f, l, extra) {
@@ -530,7 +569,7 @@ const LANDMARKS = {
   harbor(f) {
     for (let k = 0; k < 6; k++) {
       const a = f.hw + 20 + (k % 3) * 9, z = -25 + Math.floor(k / 3) * 26 + (k % 3) * 4;
-      f.box(a, -2, z, 3, 1.8, 9, k % 2 ? [0.15, 0.40, 0.65] : WHITE);
+      f.beam([a, -1.7, z - 3], [a, -1.5, z + 4.5], 2.8, k % 2 ? [0.15, 0.40, 0.65, MAT.GLOSS] : WHITE, true);
       f.box(a, 0, z - 1.5, 2.2, 2.4, 3, WHITE);
       f.box(a, 3, z + 1, 0.15, 5, 0.15, DARK);
     }
@@ -573,16 +612,15 @@ const LANDMARKS = {
     f.box(a, -1.6, 0, 20, 0.6, 7, [0.72, 0.58, 0.42]);
   },
   kaohsiung(f) { // 85 Sky Tower: two legs joined below the spire
-    const a = f.hw + 52, c = [0.55, 0.66, 0.70];
+    const a = f.hw + 52, c = [0.55, 0.66, 0.70, MAT.FACADE];
     for (const s of [-1, 1]) f.box(a, 20, s * 9, 15, 40, 9, c);
     f.box(a, 55, 0, 17, 32, 27, c);
     f.box(a, 80, 0, 13, 20, 15, c);
     f.box(a, 93, 0, 8, 8, 8, [0.45, 0.58, 0.64]);
     f.beam([a, 97, 0], [a, 112, 0], 1.2, WHITE);
-    for (let y = 4; y < 88; y += 6) f.box(a, y, 0, y > 70 ? 13.3 : 17.3, 0.8, y > 70 ? 15.3 : 27.3, [0.30, 0.42, 0.48]);
   },
   southGate(f) {
-    const brick = [0.66, 0.50, 0.40];
+    const brick = [0.66, 0.50, 0.40, MAT.CONCRETE];
     for (const s of [-1, 1]) f.box(s * (f.hw + 5.5), 3.2, 0, 9, 7.2, 7, brick);
     f.box(0, 7.6, 0, f.hw * 2 + 20, 1.8, 7, brick);
     for (let k = 0; k < 9; k++) f.box(-12 + k * 3, 9, -3.2, 1.6, 1.2, 0.6, brick);
@@ -631,10 +669,10 @@ function turbine(f, extra, lat, fwd) {
 function upload(gl, mb) {
   const v = mb.verts;
   let cx = 0, cz = 0;
-  for (let i = 0; i < v.length; i += 9) { cx += v[i]; cz += v[i + 2]; }
-  cx /= v.length / 9; cz /= v.length / 9;
+  for (let i = 0; i < v.length; i += STRIDE) { cx += v[i]; cz += v[i + 2]; }
+  cx /= v.length / STRIDE; cz /= v.length / STRIDE;
   let r = 0;
-  for (let i = 0; i < v.length; i += 9) r = Math.max(r, Math.hypot(v[i] - cx, v[i + 2] - cz));
+  for (let i = 0; i < v.length; i += STRIDE) r = Math.max(r, Math.hypot(v[i] - cx, v[i + 2] - cz));
   return { ...mb.upload(gl), cx, cz, r };
 }
 
@@ -653,9 +691,18 @@ export function buildRouteWorld(gl, track) {
     if (['sea', 'deck'].some((k) => z.left === k || z.right === k)) track.seaY = Math.min(track.seaY, n.y - 3);
   }
 
+  // Smooth how far the slopes reach, so neighbouring strips line up instead of forming spikes
+  const caps = {};
+  for (const sgn of [-1, 1]) {
+    const raw = nodes.map((_, i) => sideReach(track, i, sgn, 120));
+    const low = raw.map((_, i) => Math.min(...raw.slice(Math.max(0, i - 7), i + 8)));
+    caps[sgn] = low.map((_, i) => { const w = low.slice(Math.max(0, i - 7), i + 8); return w.reduce((a, b) => a + b) / w.length; });
+  }
+
   const chunks = [];
   for (let c0 = 0; c0 < N - 1; c0 += CHUNK) {
     const mb = new MeshBuilder();
+    mb.quadMat = MAT.GROUND;
     for (let i = c0; i < Math.min(N - 1, c0 + CHUNK); i++) {
       const n0 = nodes[i], n1 = nodes[i + 1];
       paveRoad(mb, track, i);
@@ -663,10 +710,10 @@ export function buildRouteWorld(gl, track) {
       const f = frame(mb, n0);
       f.hw = hw;
       for (const sgn of [-1, 1]) {
-        const reachAt = (j, want) => sideReach(track, j, sgn, want);
+        const reachAt = (j, want) => Math.min(want, caps[sgn][j]);
         let r0 = null, r1 = null;
         const ctx = {
-          i, n0, n1, sgn, hw, f, mb, rnd: hash01(i * 2 + (sgn > 0 ? 1 : 0)),
+          i, n0, n1, sgn, hw, f, mb, track, rnd: hash01(i * 2 + (sgn > 0 ? 1 : 0)),
           reach(want) { r0 = reachAt(i, want); r1 = reachAt(i + 1, want); return r0; },
           // Quad strip along the road between two lateral offsets; far offsets follow the reach limit
           strip(a, ya, b, yb, col, lift = 0, farY = null) {
@@ -679,10 +726,17 @@ export function buildRouteWorld(gl, track) {
         };
         ZONES[sgn < 0 ? zone.left : zone.right](ctx);
         // Close the outer edge so hillsides seen from another part of the route are solid
-        if (r0 !== null) {
+        // (inside a tight bend the slopes already meet in the middle)
+        const bend = n0.turnSmooth * sgn;
+        if (r0 !== null && !(bend > 0.02)) {
           const kind = sgn < 0 ? zone.left : zone.right;
-          const top = { mountain: 14 + r0 * 0.45, ridge: 12 + r0 * 0.12, volcano: 26, valley: -r0 * 0.75, grassvalley: -r0 * 0.7, hills: 34 }[kind];
-          ctx.strip(r0, top, r0 + 0.2, -90, FOREST);
+          const top = { mountain: hillTop(r0), ridge: 12 + r0 * 0.12, volcano: 26, valley: -r0 * 0.75, grassvalley: -r0 * 0.7, hills: 34 }[kind];
+          if (top > 0) { // far side of the hill rolls down instead of dropping off
+            ctx.strip(r0, top, r0 * 1.5, top * 0.3, FOREST);
+            ctx.strip(r0 * 1.5, top * 0.3, r0 * 1.8, -34, FOREST);
+          } else {
+            ctx.strip(r0, top, r0 * 1.4, top - 34, FOREST);
+          }
         }
       }
       if (track.route.cameraNodes.includes(i)) {
@@ -699,11 +753,13 @@ export function buildRouteWorld(gl, track) {
 
   const extra = { turbines: [], steam: [] };
   const landmarks = [];
+  const decals = new MeshBuilder();
   for (const l of track.landmarks) {
     if (!l.kind) continue;
     const mb = new MeshBuilder();
     const f = frame(mb, nodes[l.i]);
     f.hw = hw;
+    f.decals = decals;
     LANDMARKS[l.kind](f, l, extra, track);
     landmarks.push(upload(gl, mb));
   }
@@ -726,47 +782,43 @@ export function buildRouteWorld(gl, track) {
     beam(rb, [Math.cos(a) * 9, Math.sin(a) * 9, 2.6], [Math.cos(a) * 18, Math.sin(a) * 18, 2.6], 0.6, WHITE);
   }
   rb.addBox(0, 0, 2.5, 1.6, 1.6, 1.6, WHITE);
-  return { chunks, landmarks, rotorMesh: rb.upload(gl), turbines: extra.turbines, steam: extra.steam };
+  return { chunks, landmarks, decalMesh: decals.verts.length ? decals.upload(gl) : null, rotorMesh: rb.upload(gl), turbines: extra.turbines, steam: extra.steam };
 }
 
 // Distant skyline placed by compass bearing. It follows the rider, so it always stays on the horizon.
 export function buildRouteBackdrop(gl, track) {
   const mb = new MeshBuilder();
+  const plain = new MeshBuilder(); // drawn with the same haze as the nearby world
   const id = track.route.id;
   const polar = (deg, d) => [Math.sin(deg * Math.PI / 180) * d, -Math.cos(deg * Math.PI / 180) * d];
   const base = id === 'pshan' ? -60 : -9;
   const F = 1500;
   const ground = id === 'sanchong' ? [0.40, 0.47, 0.40] : id === 'pshan' ? [0.13, 0.30, 0.18] : [0.34, 0.47, 0.30];
-  mb.addQuad([-F, base, -F], [F, base, -F], [F, base, F], [-F, base, F], ground);
-  const hill = (deg, d, r, h, c) => { const [x, z] = polar(deg, d); mb.addCone(x, base, z, r, h, 10, c); };
-  const blue = [0.30, 0.44, 0.46];
+  plain.addQuad([-F, base, -F], [F, base, -F], [F, base, F], [-F, base, F], [...ground, MAT.LEAF]);
+  const range = (a, b, d, lo, hi, c, seed) => addMountainRange(mb, 0, 0, base, a, b, d, lo, hi, c, seed);
+  const blue = [0.32, 0.47, 0.50];
   if (id === 'sanchong') {
-    hill(318, 900, 300, 190, [0.28, 0.44, 0.38]); // Guanyinshan
-    hill(306, 980, 260, 130, [0.26, 0.42, 0.36]);
-    for (let k = 0; k < 9; k++) hill(350 + k * 9, 1050, 250, 150 + hash01(k) * 110, blue); // Datun and Qixing
-    for (let k = 0; k < 7; k++) hill(150 + k * 14, 1150, 260, 90 + hash01(k + 5) * 60, blue);
+    range(-20, 75, 1150, 120, 290, blue, 1);                     // Datun and Qixing
+    range(130, 260, 1200, 60, 160, blue, 4);
+    range(282, 332, 1000, 120, 250, [0.27, 0.45, 0.38], 7);      // Guanyinshan
     for (let k = 0; k < 46; k++) { // Taipei skyline
-      const [x, z] = polar(60 + k * 2.6, 760 + hash01(k) * 120), h = 30 + hash01(k + 9) * 70;
-      mb.addBox(x, h / 2 - 8, z, 24, h, 24, [0.52, 0.58, 0.64], k);
+      const [x, z] = polar(60 + k * 2.6, 760 + hash01(k) * 120), h = 30 + hash01(k + 9) * 70, t = 0.9 + hash01(k + 2) * 0.2;
+      mb.addBox(x, h / 2 - 8, z, 16 + hash01(k + 4) * 14, h, 20, [0.56 * t, 0.62 * t, 0.68 * t, MAT.FACADE], k);
     }
-    const [x, z] = polar(122, 740); // Taipei 101
-    mb.addBox(x, 20, z, 30, 60, 30, [0.36, 0.56, 0.58]);
-    for (let k = 0; k < 8; k++) mb.addCylinder(x, 50 + k * 15, z, 17, 12, 15, 4, [0.36, 0.58, 0.60]);
-    mb.addCylinder(x, 170, z, 4, 7, 16, 6, [0.40, 0.60, 0.62]);
-    mb.addCone(x, 186, z, 2.5, 34, 5, WHITE);
+    const [x, z] = polar(122, 740), glass = [0.36, 0.58, 0.60]; // Taipei 101
+    mb.addCylinder(x, -9, z, 16, 21, 60, 4, glass);
+    for (let k = 0; k < 8; k++) mb.addCylinder(x, 50 + k * 15, z, 17, 12, 15, 4, glass);
+    mb.addCylinder(x, 170, z, 4, 7, 16, 8, glass);
+    mb.addCone(x, 186, z, 2.5, 34, 7, WHITE);
   } else if (id === 'pshan') {
-    const sea = [0.26, 0.48, 0.68];
-    mb.addQuad([-200, base + 2, -F], [F, base + 2, -F], [F, base + 2, -560], [-200, base + 2, -760], sea);
-    for (let k = 0; k < 24; k++) {
-      const deg = k * 15, seaward = deg > 340 || deg < 75;
-      if (!seaward) hill(deg, 760 + hash01(k) * 200, 250, 130 + hash01(k + 7) * 150, [0.20, 0.37, 0.31]);
-    }
-    hill(300, 760, 290, 330, [0.22, 0.40, 0.32]);
+    mb.addQuad([-200, base + 2, -F], [F, base + 2, -F], [F, base + 2, -560], [-200, base + 2, -760], SEA);
+    range(78, 338, 1180, 150, 330, [0.25, 0.42, 0.37], 3);
+    range(90, 325, 900, 70, 190, [0.20, 0.38, 0.28], 6);
   } else {
     // Central Mountain Range to the east, Taiwan Strait to the west
-    for (let k = 0; k < 17; k++) hill(40 + k * 7.5, 1120, 260, 160 + hash01(k) * 170, [0.36, 0.48, 0.54]);
-    for (let k = 0; k < 14; k++) hill(46 + k * 8, 900, 190, 70 + hash01(k + 3) * 60, [0.30, 0.45, 0.42]);
+    range(25, 172, 1250, 170, 360, [0.38, 0.51, 0.57], 2);
+    range(35, 165, 950, 50, 140, [0.30, 0.46, 0.42], 8);
     mb.addQuad([-F, base + 1, -F], [-300, base + 1, -F], [-300, base + 1, F], [-F, base + 1, F], SEA);
   }
-  return mb.upload(gl);
+  return { ...mb.upload(gl), plain: plain.upload(gl) };
 }

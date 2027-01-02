@@ -94,25 +94,37 @@ export function projectToScreen(vp, x, y, z, width, height) {
   };
 }
 
+// Surface materials, carried per vertex as an optional 4th colour component. The fragment shader paints the detail.
+export const MAT = { PLAIN: 0, WATER: 1, FACADE: 2, LEAF: 3, GROUND: 4, CONCRETE: 5, ASPHALT: 6, SHADOW: 7, GLOSS: 8 };
+export const STRIDE = 10; // x,y,z, nx,ny,nz, r,g,b, material
+
+const jitter = (a, b, c) => {
+  const s = Math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453;
+  return s - Math.floor(s);
+};
+
 export class MeshBuilder {
   constructor() {
-    this.verts = []; // x,y,z, nx,ny,nz, r,g,b
+    this.verts = [];
+    this.quadMat = 0; // material for terrain quads whose colour does not name one
+  }
+  vert(p, n, c) {
+    this.verts.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], c[3] || 0);
   }
   addTri(p1, p2, p3, c) {
     const ux = p2[0] - p1[0], uy = p2[1] - p1[1], uz = p2[2] - p1[2];
     const vx = p3[0] - p1[0], vy = p3[1] - p1[1], vz = p3[2] - p1[2];
-    let nx = uy * vz - uz * vy;
-    let ny = uz * vx - ux * vz;
-    let nz = ux * vy - uy * vx;
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const len = Math.hypot(nx, ny, nz) || 1;
-    nx /= len; ny /= len; nz /= len;
-    for (const p of [p1, p2, p3]) {
-      this.verts.push(p[0], p[1], p[2], nx, ny, nz, c[0], c[1], c[2]);
-    }
+    const n = [nx / len, ny / len, nz / len];
+    this.vert(p1, n, c); this.vert(p2, n, c); this.vert(p3, n, c);
   }
-  addQuad(p1, p2, p3, p4, c) {
+  flatQuad(p1, p2, p3, p4, c) {
     this.addTri(p1, p2, p3, c);
     this.addTri(p1, p3, p4, c);
+  }
+  addQuad(p1, p2, p3, p4, c) {
+    this.flatQuad(p1, p2, p3, p4, c[3] === undefined && this.quadMat ? [c[0], c[1], c[2], this.quadMat] : c);
   }
   addBox(cx, cy, cz, sx, sy, sz, c, yaw = 0) {
     const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
@@ -125,51 +137,125 @@ export class MeshBuilder {
       cy + y,
       cz + x * sin + z * cos
     ]);
-    this.addQuad(pts[4], pts[5], pts[6], pts[7], c); // front
-    this.addQuad(pts[1], pts[0], pts[3], pts[2], c); // back
-    this.addQuad(pts[0], pts[4], pts[7], pts[3], c); // left
-    this.addQuad(pts[5], pts[1], pts[2], pts[6], c); // right
-    this.addQuad(pts[3], pts[7], pts[6], pts[2], c); // top
-    this.addQuad(pts[0], pts[1], pts[5], pts[4], c); // bottom
+    this.flatQuad(pts[4], pts[5], pts[6], pts[7], c); // front
+    this.flatQuad(pts[1], pts[0], pts[3], pts[2], c); // back
+    this.flatQuad(pts[0], pts[4], pts[7], pts[3], c); // left
+    this.flatQuad(pts[5], pts[1], pts[2], pts[6], c); // right
+    this.flatQuad(pts[3], pts[7], pts[6], pts[2], c); // top
+    this.flatQuad(pts[0], pts[1], pts[5], pts[4], c); // bottom
+  }
+  // Grid of points with shared, smooth normals. rows[i][j] = [x,y,z]; col(i,j) gives the colour.
+  addSurface(rows, col, wrap = false) {
+    const R = rows.length, C = rows[0].length;
+    const at = (i, j) => rows[Math.max(0, Math.min(R - 1, i))][wrap ? (j + C - 1) % (C - 1) : Math.max(0, Math.min(C - 1, j))];
+    const normals = rows.map((row, i) => row.map((_, j) => {
+      const a = at(i - 1, j), b = at(i + 1, j), c = at(i, j - 1), d = at(i, j + 1);
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = d[0] - c[0], vy = d[1] - c[1], vz = d[2] - c[2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      return [nx / l, ny / l, nz / l];
+    }));
+    const put = (i, j) => this.vert(rows[i][j], normals[i][j], col(i, j));
+    for (let i = 0; i < R - 1; i++) for (let j = 0; j < C - 1; j++) {
+      put(i, j); put(i, j + 1); put(i + 1, j + 1);
+      put(i, j); put(i + 1, j + 1); put(i + 1, j);
+    }
+  }
+  // Smooth ball. rough > 0 makes an organic, leafy outline; shade darkens the underside.
+  addEllipsoid(cx, cy, cz, rx, ry, rz, c, segs = 10, rings = 6, rough = 0, shade = 0) {
+    const point = (i, j) => {
+      const v = (i / rings) * Math.PI, u = ((j % segs) / segs) * Math.PI * 2;
+      const n = [Math.sin(v) * Math.cos(u), Math.cos(v), Math.sin(v) * Math.sin(u)];
+      const k = rough && i > 0 && i < rings ? 1 + (jitter(i + cx, (j % segs) + cz, cy) - 0.5) * rough : 1;
+      const t = 1 - shade * (1 - n[1]) * 0.5;
+      const l = Math.hypot(n[0] / rx, n[1] / ry, n[2] / rz) || 1;
+      return [
+        [cx + n[0] * rx * k, cy + n[1] * ry * k, cz + n[2] * rz * k],
+        [n[0] / rx / l, n[1] / ry / l, n[2] / rz / l],
+        [c[0] * t, c[1] * t, c[2] * t, c[3]]
+      ];
+    };
+    for (let i = 0; i < rings; i++) for (let j = 0; j < segs; j++) {
+      const a = point(i, j), b = point(i, j + 1), d = point(i + 1, j + 1), e = point(i + 1, j);
+      if (i > 0) { this.vert(...a); this.vert(...b); this.vert(...d); }
+      if (i < rings - 1) { this.vert(...a); this.vert(...d); this.vert(...e); }
+    }
+  }
+  // Smooth round tube between two points, optionally tapered and with rounded ends
+  addTube(p, q, r0, r1, c, segs = 8, caps = false) {
+    const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+    const len = Math.hypot(...d) || 1;
+    const f = d.map((v) => v / len);
+    const up = Math.abs(f[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+    let a = [f[1] * up[2] - f[2] * up[1], f[2] * up[0] - f[0] * up[2], f[0] * up[1] - f[1] * up[0]];
+    const al = Math.hypot(...a);
+    a = a.map((v) => v / al);
+    const b = [f[1] * a[2] - f[2] * a[1], f[2] * a[0] - f[0] * a[2], f[0] * a[1] - f[1] * a[0]];
+    const ring = (o, r, k) => {
+      const t = (k / segs) * Math.PI * 2, x = Math.cos(t), y = Math.sin(t);
+      const n = [0, 1, 2].map((m) => a[m] * x + b[m] * y);
+      return [[0, 1, 2].map((m) => o[m] + n[m] * r), n];
+    };
+    for (let k = 0; k < segs; k++) {
+      const [p0, n0] = ring(p, r0, k), [p1, n1] = ring(p, r0, k + 1);
+      const [q0] = ring(q, r1, k), [q1] = ring(q, r1, k + 1);
+      this.vert(p0, n0, c); this.vert(p1, n1, c); this.vert(q1, n1, c);
+      this.vert(p0, n0, c); this.vert(q1, n1, c); this.vert(q0, n0, c);
+    }
+    if (caps) {
+      this.addEllipsoid(p[0], p[1], p[2], r0, r0, r0, c, segs, 4);
+      this.addEllipsoid(q[0], q[1], q[2], r1, r1, r1, c, segs, 4);
+    }
+  }
+  // Ring standing in the y-z plane, like a wheel seen from the side
+  addTorus(cx, cy, cz, R, r, c, segs = 28, sides = 7, squash = 1) {
+    const point = (i, j) => {
+      const u = (i / segs) * Math.PI * 2, v = (j / sides) * Math.PI * 2;
+      const k = R + Math.cos(v) * r;
+      return [
+        [cx + Math.sin(v) * r * squash, cy + Math.cos(u) * k, cz + Math.sin(u) * k],
+        [Math.sin(v), Math.cos(v) * Math.cos(u), Math.cos(v) * Math.sin(u)], c
+      ];
+    };
+    for (let i = 0; i < segs; i++) for (let j = 0; j < sides; j++) {
+      const a = point(i, j), b = point(i + 1, j), d = point(i + 1, j + 1), e = point(i, j + 1);
+      this.vert(...a); this.vert(...b); this.vert(...d);
+      this.vert(...a); this.vert(...d); this.vert(...e);
+    }
   }
   addCone(cx, cy, cz, radius, height, segs, c) {
     const top = [cx, cy + height, cz];
-    const baseCenter = [cx, cy, cz];
+    const l = Math.hypot(radius, height), ny = radius / l, nr = height / l;
     for (let i = 0; i < segs; i++) {
       const a0 = (i / segs) * Math.PI * 2;
       const a1 = ((i + 1) / segs) * Math.PI * 2;
       const p0 = [cx + Math.cos(a0) * radius, cy, cz + Math.sin(a0) * radius];
       const p1 = [cx + Math.cos(a1) * radius, cy, cz + Math.sin(a1) * radius];
-      this.addTri(p0, top, p1, c);
-      this.addTri(baseCenter, p0, p1, c);
+      if (segs < 7) { this.addTri(p0, top, p1, c); continue; }
+      const n = (a) => [Math.cos(a) * nr, ny, Math.sin(a) * nr];
+      this.vert(p0, n(a0), c); this.vert(top, n((a0 + a1) / 2), c); this.vert(p1, n(a1), c);
     }
   }
-  addCylinder(cx, cy, cz, rTop, rBot, height, segs, c, axis = 'y') {
+  addCylinder(cx, cy, cz, rTop, rBot, height, segs, c) {
     for (let i = 0; i < segs; i++) {
       const a0 = (i / segs) * Math.PI * 2;
       const a1 = ((i + 1) / segs) * Math.PI * 2;
       const c0 = Math.cos(a0), s0 = Math.sin(a0);
       const c1 = Math.cos(a1), s1 = Math.sin(a1);
-      let b0, b1, t0, t1, tc, bc;
-      if (axis === 'y') {
-        b0 = [cx + c0 * rBot, cy, cz + s0 * rBot];
-        b1 = [cx + c1 * rBot, cy, cz + s1 * rBot];
-        t0 = [cx + c0 * rTop, cy + height, cz + s0 * rTop];
-        t1 = [cx + c1 * rTop, cy + height, cz + s1 * rTop];
-        tc = [cx, cy + height, cz];
-        bc = [cx, cy, cz];
+      const b0 = [cx + c0 * rBot, cy, cz + s0 * rBot];
+      const b1 = [cx + c1 * rBot, cy, cz + s1 * rBot];
+      const t0 = [cx + c0 * rTop, cy + height, cz + s0 * rTop];
+      const t1 = [cx + c1 * rTop, cy + height, cz + s1 * rTop];
+      if (segs < 7) {
+        this.flatQuad(b0, b1, t1, t0, c);
       } else {
-        // wheel along X axis
-        b0 = [cx - height * 0.5, cy + c0 * rBot, cz + s0 * rBot];
-        b1 = [cx - height * 0.5, cy + c1 * rBot, cz + s1 * rBot];
-        t0 = [cx + height * 0.5, cy + c0 * rTop, cz + s0 * rTop];
-        t1 = [cx + height * 0.5, cy + c1 * rTop, cz + s1 * rTop];
-        tc = [cx + height * 0.5, cy, cz];
-        bc = [cx - height * 0.5, cy, cz];
+        const ny = (rBot - rTop) / (Math.hypot(height, rBot - rTop) || 1);
+        const n0 = [c0, ny, s0], n1 = [c1, ny, s1];
+        this.vert(b0, n0, c); this.vert(b1, n1, c); this.vert(t1, n1, c);
+        this.vert(b0, n0, c); this.vert(t1, n1, c); this.vert(t0, n0, c);
       }
-      this.addQuad(b0, b1, t1, t0, c);
-      this.addTri(tc, t0, t1, c);
-      this.addTri(bc, b1, b0, c);
+      this.addTri([cx, cy + height, cz], t0, t1, c);
     }
   }
   upload(gl) {
@@ -177,8 +263,33 @@ export class MeshBuilder {
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    return { buffer: buf, count: this.verts.length / 9 };
+    return { buffer: buf, count: this.verts.length / STRIDE };
   }
+}
+
+// Ridge line of mountains around a centre, between two compass bearings, with slopes that catch the light
+export function addMountainRange(mb, cx, cz, base, degA, degB, dist, hMin, hMax, c, seed = 0) {
+  const cols = Math.max(12, Math.round(Math.abs(degB - degA) / 1.5)), ROWS = 7;
+  const wave = (d, k) => Math.sin(d * 0.055 * k + seed * 1.7) * 0.5 + Math.sin(d * 0.131 * k + seed * 3.1) * 0.3 + Math.sin(d * 0.317 * k + seed) * 0.2;
+  const rows = [];
+  for (let i = 0; i <= ROWS; i++) {
+    const v = i / ROWS, row = [];
+    for (let j = 0; j <= cols; j++) {
+      const deg = degA + (degB - degA) * j / cols;
+      const edge = degB - degA >= 360 ? 1 : Math.min(1, Math.min(j, cols - j) / (cols * 0.14));
+      const ridge = hMin + (hMax - hMin) * (0.5 + 0.5 * wave(deg, 1));
+      const spur = Math.sin(deg * 0.9 + seed + v * 1.5) * 26 * Math.sin(v * Math.PI);
+      const r = dist - (1 - v) * (hMax * 1.15) + spur;
+      const h = ridge * Math.pow(v, 1.25) * edge + wave(deg * 3 + v * 40, 1.3) * 7 * v;
+      const a = deg * Math.PI / 180;
+      row.push([cx + Math.sin(a) * r, base + h, cz - Math.cos(a) * r]);
+    }
+    rows.push(row);
+  }
+  mb.addSurface(rows, (i) => {
+    const k = 0.82 + 0.26 * (i / ROWS);
+    return [c[0] * k, c[1] * k, c[2] * k, MAT.LEAF];
+  });
 }
 
 // Generate authentic Fengguizui -> Yangmingshan spline (1600m physical 3D track representing 6.1km climb, 175m -> 600m elevation)
