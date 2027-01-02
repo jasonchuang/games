@@ -214,7 +214,7 @@ export function buildFengguizuiWorldMesh(gl, track) {
   return mb.upload(gl);
 }
 
-function addTree(mb, x, y, z, scale, isBamboo) {
+export function addTree(mb, x, y, z, scale, isBamboo) {
   if (isBamboo) {
     mb.addBox(x, y + 1.4 * scale, z, 0.18 * scale, 2.8 * scale, 0.18 * scale, [0.32, 0.52, 0.22]);
     mb.addCone(x, y + 2.2 * scale, z, 1.25 * scale, 2.5 * scale, 6, [0.26, 0.58, 0.24]);
@@ -305,13 +305,13 @@ export function buildDynamicActorMeshes(gl) {
   };
 }
 
-function hash01(i) {
+export function hash01(i) {
   const s = Math.sin(i * 127.1 + 311.7) * 43758.5453;
   return s - Math.floor(s);
 }
 
 // 筆筒樹 (Yangmingshan tree fern): slim dark trunk with drooping fronds
-function addTreeFern(mb, x, y, z, s) {
+export function addTreeFern(mb, x, y, z, s) {
   const h = 3.2 * s;
   mb.addBox(x, y + h * 0.5, z, 0.22 * s, h, 0.22 * s, [0.24, 0.17, 0.12]);
   const top = [x, y + h + 0.15 * s, z];
@@ -331,7 +331,7 @@ function addTreeFern(mb, x, y, z, s) {
 }
 
 // 樟樹 / 相思樹: rounded broadleaf canopy
-function addBroadleaf(mb, x, y, z, s) {
+export function addBroadleaf(mb, x, y, z, s) {
   mb.addBox(x, y + 1.0 * s, z, 0.4 * s, 2.0 * s, 0.4 * s, [0.36, 0.25, 0.16]);
   mb.addCylinder(x, y + 1.7 * s, z, 2.0 * s, 1.3 * s, 1.0 * s, 8, [0.16, 0.40, 0.18]);
   mb.addCylinder(x, y + 2.7 * s, z, 1.2 * s, 2.0 * s, 0.9 * s, 8, [0.20, 0.47, 0.21]);
@@ -339,7 +339,7 @@ function addBroadleaf(mb, x, y, z, s) {
 }
 
 // 竹林: clump of tall swaying bamboo stalks
-function addBambooClump(mb, x, y, z, s) {
+export function addBambooClump(mb, x, y, z, s) {
   for (let k = 0; k < 5; k++) {
     const a = k * 1.256;
     const r = 0.45 * s;
@@ -351,7 +351,7 @@ function addBambooClump(mb, x, y, z, s) {
 }
 
 // 芒草: pale silver-grass tufts typical of the Fengguizui ridge
-function addSilverGrass(mb, x, y, z, s) {
+export function addSilverGrass(mb, x, y, z, s) {
   mb.addCone(x, y, z, 0.7 * s, 1.0 * s, 5, [0.50, 0.58, 0.30]);
   for (let k = 0; k < 4; k++) {
     const a = k * 1.6 + s;
@@ -360,7 +360,7 @@ function addSilverGrass(mb, x, y, z, s) {
 }
 
 // 水牛: grazing water buffalo like on nearby 擎天崗
-function addBuffalo(mb, x, y, z, yaw) {
+export function addBuffalo(mb, x, y, z, yaw) {
   const c = Math.cos(yaw), sn = Math.sin(yaw);
   const at = (f, u) => [x + sn * f, y + u, z - c * f];
   const dark = [0.20, 0.19, 0.20];

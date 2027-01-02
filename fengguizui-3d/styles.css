@@ -489,6 +489,72 @@ html, body {
   transform: scale(0.95);
 }
 
+.wind-pill {
+  background: rgba(21, 94, 117, 0.88);
+  color: #ecfeff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 99px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wind-pill i {
+  display: inline-block;
+  font-style: normal;
+}
+
+.wind-pill[data-feel="側風"] {
+  background: rgba(180, 83, 9, 0.92);
+}
+
+.wind-pill[data-feel="逆風"] {
+  background: rgba(153, 27, 27, 0.9);
+}
+
+.route-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.route-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  text-align: left;
+  color: #94a3b8;
+  background: rgba(30, 41, 59, 0.78);
+  border: 2px solid transparent;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.route-card svg {
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+
+.route-card b {
+  display: block;
+  font-size: 13px;
+  line-height: 1.3;
+  color: #f8fafc;
+}
+
+.route-card small {
+  font-size: 12px;
+}
+
+.route-card.selected {
+  color: #fb923c;
+  border-color: #fb923c;
+}
+
 /* Modals (Start & Finish) */
 .modal-backdrop {
   position: absolute;
@@ -503,6 +569,10 @@ html, body {
   pointer-events: auto;
   touch-action: manipulation;
   overflow-y: auto;
+}
+
+#start-modal, #finish-modal {
+  touch-action: pan-y;
 }
 
 .pedal-pair {
@@ -531,6 +601,7 @@ html, body {
 }
 
 .modal-card {
+  margin: auto; /* stays reachable when taller than the screen */
   width: 100%;
   max-width: 470px;
   background: rgba(15, 23, 42, 0.95);
